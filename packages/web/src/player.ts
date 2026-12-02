@@ -3,6 +3,7 @@ import { mebiusError } from "./errors.js";
 import { resolveVideoElement } from "./internal/view-target.js";
 import type { SignalingClient } from "./internal/signaling.js";
 import {
+  CDN_ROUTES,
   createViewCandidates,
   defaultQualityPrefs,
   type QualityPrefs,
@@ -11,6 +12,7 @@ import {
 import { QoeReporter, type TelemetryTarget } from "./internal/telemetry.js";
 import { resetVideoElement } from "./internal/autoplay.js";
 import { FreezeClock } from "./internal/freeze-clock.js";
+import { forgetUnreachable, isRememberedUnreachable, rememberUnreachable } from "./internal/route-memory.js";
 import type { MebiusDelivery, MebiusQuality, PlaybackRoute, PlayerOptions, ViewTarget } from "./types.js";
 
 const STATS_INTERVAL_MS = 2000;
@@ -26,6 +28,27 @@ const STATS_INTERVAL_MS = 2000;
  * short enough that a viewer has not yet left.
  */
 const FIRST_FRAME_TIMEOUT_MS = 8000;
+
+/**
+ * First-frame budget of the origin (`local`) route. It is the last resort, and
+ * with hosts sending a keyframe every 5-8s its first segment alone can take
+ * longer than the 8s other routes get; giving up on it leaves nothing.
+ */
+const LOCAL_FIRST_FRAME_TIMEOUT_MS = 15_000;
+
+/**
+ * How long a CDN route's request may go without ANY answer before the route is
+ * abandoned. Some home networks are mapped to an edge that never answers them;
+ * waiting the whole first-frame budget there, and then again on the other CDN
+ * route behind the same edge, is how a viewer ended up never seeing a picture.
+ * A route that answered — even slowly, even with an error status — keeps its
+ * full budget. Counted from the request, not from start(), so loading the
+ * playback library on a slow connection is not mistaken for a dead edge.
+ */
+const NO_ANSWER_MS = 1500;
+
+/** How often the no-answer check looks while a route is opening. */
+const NO_ANSWER_POLL_MS = 250;
 
 /**
  * How long a stall is allowed to last before the route is treated as dead.
@@ -137,6 +160,8 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
    * route — which is what carries them across a failover or a recovery reopen.
    */
   private readonly prefs: QualityPrefs = defaultQualityPrefs();
+  /** Gateway host, the scope of the unreachable-route memory. */
+  private readonly gatewayHost: string;
 
   /** @internal */
   constructor(
@@ -147,6 +172,7 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
     private readonly userId?: string,
   ) {
     super();
+    this.gatewayHost = signaling.host();
     this.candidates = createViewCandidates(
       options.mode ?? "auto",
       signaling,
@@ -245,7 +271,13 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
     const abort = new AbortController();
     this.openAbort = abort;
     let lastError: unknown = null;
-    for (const candidate of this.candidates) {
+    // CDN routes this tab recently could not reach go last, not first — and
+    // are never dropped: if everything before them fails, they still get tried.
+    const unreachable = (c: ViewTransport) =>
+      !!c.route && CDN_ROUTES.includes(c.route) && isRememberedUnreachable(this.gatewayHost, c.route);
+    let order = [...this.candidates.filter((c) => !unreachable(c)), ...this.candidates.filter(unreachable)];
+    for (let i = 0; i < order.length; i += 1) {
+      const candidate = order[i]!;
       // stop() landed while a route was opening. It already stopped that route,
       // and walking on would open the next one for a player nobody is watching.
       if (this.session !== session) return null;
@@ -258,11 +290,9 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
         resetVideoElement(video);
         this.attach(candidate);
         this.opening = candidate;
-        await candidate.start(streamId, video);
-        // start() resolving only means the route was opened, not that it is
-        // delivering. Confirm with the picture itself before accepting it.
-        // Stopped during start(): no first frame to wait for (up to 8s) either.
-        if (this.session === session && (await hasFirstFrame(video, abort.signal)) && this.session === session) {
+        const outcome = await firstFrame(candidate, streamId, video, abort.signal);
+        if (outcome === "frame" && this.session === session) {
+          if (candidate.route) forgetUnreachable(this.gatewayHost, candidate.route);
           this.opening = null;
           this.transport = candidate;
           this.playing = true;
@@ -293,6 +323,15 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
           if (candidate.route) this.emit("route", { kind: candidate.route });
           this.emit("playing", { streamId });
           return null;
+        }
+        if (outcome === "unanswered" && candidate.route && CDN_ROUTES.includes(candidate.route)) {
+          // The edge is unreachable from here, and every CDN route goes through
+          // it: remember them all, and try the rest of them only after the
+          // routes that do not share it (the origin) in this walk too.
+          for (const kind of CDN_ROUTES) rememberUnreachable(this.gatewayHost, kind);
+          const rest = order.slice(i + 1);
+          const viaCdn = (c: ViewTransport) => !!c.route && CDN_ROUTES.includes(c.route);
+          order = [...order.slice(0, i + 1), ...rest.filter((c) => !viaCdn(c)), ...rest.filter(viaCdn)];
         }
         lastError = mebiusError("CONNECTION_FAILED", "A Mebius route delivered no video.");
       } catch (cause) {
@@ -707,29 +746,59 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
   }
 }
 
+type FirstFrame = "frame" | "timeout" | "unanswered" | "aborted";
+
 /**
- * Resolves true once the element is actually rendering, false on timeout.
+ * Open `route` and wait for its first frame. Rejects when start() does.
  *
- * `timeupdate` is the signal rather than `readyState` because readiness only
- * says data arrived; a live stream that stalls right after its first buffer can
- * report ready forever without the picture moving.
+ * The budget runs from the START of start(), not from its end. start() only
+ * settles once the element plays, and on a route that never delivers that is
+ * never — so a budget that began after it would never begin.
+ *
+ * `timeupdate` is the frame signal rather than `readyState` because readiness
+ * only says data arrived; a live stream that stalls right after its first
+ * buffer can report ready forever without the picture moving.
+ *
+ * On every outcome but "frame" the caller stops the route, which per the
+ * ViewTransport contract also unwinds a start() still pending here.
  */
-function hasFirstFrame(video: HTMLVideoElement, signal?: AbortSignal): Promise<boolean> {
-  if (signal?.aborted) return Promise.resolve(false);
-  if (video.currentTime > 0 && !video.paused) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const done = (ok: boolean) => {
+function firstFrame(
+  route: ViewTransport,
+  streamId: string,
+  video: HTMLVideoElement,
+  signal: AbortSignal,
+): Promise<FirstFrame> {
+  if (signal.aborted) return Promise.resolve("aborted");
+  const budgetMs = route.route === "local" ? LOCAL_FIRST_FRAME_TIMEOUT_MS : FIRST_FRAME_TIMEOUT_MS;
+  const cdn = !!route.route && CDN_ROUTES.includes(route.route) && !!route.unansweredMs;
+  return new Promise((resolve, reject) => {
+    let started = false;
+    const finish = (settle: () => void) => {
       clearTimeout(timer);
+      clearInterval(poll);
       video.removeEventListener("timeupdate", onTime);
-      signal?.removeEventListener("abort", onAbort);
-      resolve(ok);
+      signal.removeEventListener("abort", onAbort);
+      settle();
     };
+    const done = (outcome: FirstFrame) => finish(() => resolve(outcome));
     const onTime = () => {
-      if (video.currentTime > 0) done(true);
+      if (started && video.currentTime > 0) done("frame");
     };
-    const onAbort = () => done(false);
-    const timer = setTimeout(() => done(false), FIRST_FRAME_TIMEOUT_MS);
+    const onAbort = () => done("aborted");
+    const timer = setTimeout(() => done("timeout"), budgetMs);
+    const poll = cdn
+      ? setInterval(() => {
+          if ((route.unansweredMs?.() ?? 0) >= NO_ANSWER_MS) done("unanswered");
+        }, NO_ANSWER_POLL_MS)
+      : undefined;
     video.addEventListener("timeupdate", onTime);
-    signal?.addEventListener("abort", onAbort);
+    signal.addEventListener("abort", onAbort);
+    route.start(streamId, video).then(
+      () => {
+        started = true;
+        if (video.currentTime > 0 && !video.paused) done("frame");
+      },
+      (cause: unknown) => finish(() => reject(cause)),
+    );
   });
 }

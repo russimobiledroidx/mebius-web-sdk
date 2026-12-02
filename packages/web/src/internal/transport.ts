@@ -54,6 +54,17 @@ export interface ViewTransport {
   start(streamId: string, video: HTMLVideoElement): Promise<void>;
   stop(): Promise<void>;
   getStats(): Promise<PlaybackStats | null>;
+  /**
+   * How long, in ms, this route's first request has been out without ANY
+   * answer from its server — no HTTP status, no metadata, no media byte. 0
+   * before the request went out and once anything came back.
+   *
+   * This is what tells "unreachable" from "slow": a CDN edge that never answers
+   * is abandoned early (see the player), while one that answered and is still
+   * downloading a long first segment keeps its full first-frame budget.
+   * Optional: a route without it simply gets the full budget.
+   */
+  unansweredMs?(): number;
   /** Fired by the transport when playback reaches its natural end. */
   onEnded(cb: () => void): void;
   /** Fired when the transport (re)enters a buffering state. */
@@ -166,6 +177,9 @@ export function createPublishTransport(
 const KIND_FAST = "fast";
 const KIND_WIDE = "wide";
 const KIND_LOCAL = "local";
+
+/** Routes served through the CDN. They share one edge: when one cannot reach it, neither can the other. */
+export const CDN_ROUTES: readonly PlaybackRoute[] = [KIND_FAST, KIND_WIDE];
 
 function onRoute<T extends ViewTransport>(t: T, route: PlaybackRoute): T {
   t.route = route;

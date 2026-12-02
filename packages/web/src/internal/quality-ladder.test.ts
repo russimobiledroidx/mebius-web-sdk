@@ -53,7 +53,7 @@ class FakeHls {
   static instances: FakeHls[] = [];
   static supported = true;
   static isSupported = () => FakeHls.supported;
-  static Events = { ERROR: "e", MANIFEST_PARSED: "mp", LEVEL_SWITCHED: "ls" };
+  static Events = { ERROR: "e", MANIFEST_LOADED: "ml", MANIFEST_PARSED: "mp", LEVEL_SWITCHED: "ls" };
   static ErrorDetails = { LEVEL_LOAD_ERROR: "levelLoadError", FRAG_LOAD_ERROR: "fragLoadError" };
   static DefaultConfig = { loader: class {} };
   levels: { height: number; bitrate: number }[] = [];
@@ -186,7 +186,7 @@ describe("no renditions: behaviour unchanged", () => {
     const hls = FakeHls.instances[0]!;
     expect(hls.sources).toHaveLength(1);
     expect(new URL(hls.sources[0]!).search).toBe("?token=tok"); // no q
-    expect([...hls.handlers.keys()]).toEqual(["e"]);
+    expect([...hls.handlers.keys()]).toEqual(["ml", "e"]); // no level events
     hls.parse();
     await t.applyQuality();
     expect(hls.writes).toEqual([]); // no flush, no pin

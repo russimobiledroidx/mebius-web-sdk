@@ -110,6 +110,10 @@ export class HlsViewTransport implements ViewTransport {
   private loadedUrl: string | null = null;
   /** hls.js level pinned by a pick, or -1 under auto. */
   private level = -1;
+  /** When this attempt's first request went out; 0 before. See unansweredMs(). */
+  private requestedAt = 0;
+  /** True once the server answered anything: an HTTP status or the playlist. */
+  private answered = false;
 
   /**
    * deliveryPath, when given, is a gateway-relative path from the gateway's own
@@ -199,6 +203,8 @@ export class HlsViewTransport implements ViewTransport {
       : this.signaling.scalePlaylistUrl(streamId);
     this.level = -1;
     this.announced = "";
+    this.requestedAt = 0;
+    this.answered = false;
 
     // Same reason as the FLV route: every candidate shares one element, so a
     // failed attempt's listeners must not outlive it.
@@ -301,7 +307,16 @@ export class HlsViewTransport implements ViewTransport {
       },
     });
     this.hls = hls;
+    // The playlist arriving is the answer; a slow first segment after it is not
+    // a dead route. Registered before the handlers below, which some test
+    // doubles key by event.
+    hls.on(Hls.Events.MANIFEST_LOADED, () => {
+      this.answered = true;
+    });
     hls.on(Hls.Events.ERROR, (_evt, data) => {
+      // An HTTP status is an answer too: a 404 here is the edge warming up,
+      // which the manifest retry above is for, not an unreachable edge.
+      if ((data.response?.code ?? 0) >= 100) this.answered = true;
       // A pinned rung the vendor never produced (the source was smaller than
       // it) answers 403/404 on its playlist: drop the pin, not the route. Only
       // a playlist that never loaded: a segment 404, an expired-token 403, or
@@ -334,6 +349,7 @@ export class HlsViewTransport implements ViewTransport {
     }
     const url = this.masterUrl();
     this.loadedUrl = url;
+    this.requestedAt = Date.now();
     hls.loadSource(url);
     hls.attachMedia(video);
     this.mutedByPolicy = (await playWithAutoplayFallback(video)).mutedByPolicy;
@@ -410,6 +426,11 @@ export class HlsViewTransport implements ViewTransport {
       }
     }
     this.announce();
+  }
+
+  /** Native playback reports nothing before the picture; it never counts as unanswered. */
+  unansweredMs(): number {
+    return this.answered || !this.requestedAt ? 0 : Date.now() - this.requestedAt;
   }
 
   /** True when playback only started because the element had to be muted. */
