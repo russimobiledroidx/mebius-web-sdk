@@ -44,8 +44,13 @@ const LOCAL_FIRST_FRAME_TIMEOUT_MS = 15_000;
  * A route that answered — even slowly, even with an error status — keeps its
  * full budget. Counted from the request, not from start(), so loading the
  * playback library on a slow connection is not mistaken for a dead edge.
+ *
+ * 2s, about twice the slowest CDN first byte measured (0.17-0.96s). Being
+ * wrong here is expensive: a false "unreachable" pins that viewer to the
+ * origin for the memory's whole TTL, and at a big match a CDN that is merely
+ * slow to answer would move many viewers there at once.
  */
-const NO_ANSWER_MS = 1500;
+const NO_ANSWER_MS = 2000;
 
 /** How often the no-answer check looks while a route is opening. */
 const NO_ANSWER_POLL_MS = 250;

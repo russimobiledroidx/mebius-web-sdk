@@ -144,27 +144,27 @@ const deadCdn = () => [
 ];
 
 describe("a CDN route that never answers", () => {
-  it("is abandoned at ~1.5s, straight to the origin, and fully stopped", async () => {
+  it("is abandoned at ~2s, straight to the origin, and fully stopped", async () => {
     const [fast, wide, local] = deadCdn();
     const p = playerWith([fast!, wide!, local!]);
     const routes: string[] = [];
     p.on("route", ({ kind }) => routes.push(kind));
     void p.play("s1", videoEl());
 
-    await vi.advanceTimersByTimeAsync(1_400);
+    await vi.advanceTimersByTimeAsync(1_900);
     expect(local!.starts).toBe(0); // still giving the edge its chance
 
     await vi.advanceTimersByTimeAsync(400);
     expect(fast!.stops).toBe(1);
     expect(fast!.running).toBe(0); // the loser leaves nothing downloading
     expect(local!.starts).toBe(1);
-    expect(wide!.starts).toBe(0); // same edge: not worth another 1.5s
+    expect(wide!.starts).toBe(0); // same edge: not worth another 2s
 
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(routes).toEqual(["local"]); // picture at ~2.75s, not 8s+
+    expect(routes).toEqual(["local"]); // picture at ~3s, not 8s+
   });
 
-  it("is kept when it shows a frame before 1.5s, and nothing else is opened", async () => {
+  it("is kept when it shows a frame before 2s, and nothing else is opened", async () => {
     const fast = route("fast", { answerAfterMs: null, frameAfterMs: 1000 });
     const local = route("local");
     const p = playerWith([fast, local]);
@@ -184,7 +184,7 @@ describe("a CDN route that never answers", () => {
     const p = playerWith([fast, wide, local]);
     void p.play("s1", videoEl());
 
-    await vi.advanceTimersByTimeAsync(1_750 + 15_000 + 1_000);
+    await vi.advanceTimersByTimeAsync(2_250 + 15_000 + 1_000);
     expect(local.starts).toBe(1);
     expect(p.route).toBe("wide"); // demoted, never dropped
   });
@@ -218,7 +218,7 @@ describe("the unreachable-route memory", () => {
     const [fast, wide, local] = deadCdn();
     const p = playerWith([fast!, wide!, local!]);
     void p.play("s1", videoEl());
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(3_500);
     expect(p.route).toBe("local");
 
     await p.stop();
@@ -231,7 +231,7 @@ describe("the unreachable-route memory", () => {
 
   it("is shared by a new player in the same tab", async () => {
     void playerWith(deadCdn()).play("s1", videoEl());
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(3_500);
 
     const [fast, wide, local] = deadCdn();
     const p = playerWith([fast!, wide!, local!]);
@@ -243,7 +243,7 @@ describe("the unreachable-route memory", () => {
 
   it("re-probes the CDN after 10 minutes, so a recovered network goes back to it", async () => {
     void playerWith(deadCdn()).play("s1", videoEl());
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(3_500);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
 
     const fast = route("fast", { frameAfterMs: 300 });
@@ -257,7 +257,7 @@ describe("the unreachable-route memory", () => {
 
   it("is cleared by a CDN route that delivers", async () => {
     void playerWith(deadCdn()).play("s1", videoEl());
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(3_500);
     expect(sessionStorage.length).toBe(2); // fast and wide: one edge
 
     // Remembered dead, but the origin fails, so fast is tried after it and works.
@@ -276,7 +276,7 @@ describe("the unreachable-route memory", () => {
     const [fast, wide, local] = deadCdn();
     const p = playerWith([fast!, wide!, local!]);
     void p.play("s1", videoEl());
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(3_500);
     expect(p.route).toBe("local");
   });
 });
