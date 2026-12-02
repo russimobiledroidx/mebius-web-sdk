@@ -288,6 +288,10 @@ export class FlvViewTransport implements ViewTransport {
   private inStall = true;
   /** The ladder, highest first. */
   private readonly ladder: readonly MebiusRendition[];
+  /** When this attempt's first request went out; 0 before. See unansweredMs(). */
+  private requestedAt = 0;
+  /** True once the server answered anything: an HTTP status, metadata or bytes. */
+  private answered = false;
 
   constructor(
     private readonly signaling: SignalingClient,
@@ -335,6 +339,8 @@ export class FlvViewTransport implements ViewTransport {
     this.lastSeekAt = 0;
     this.rungPlayed = false;
     this.rungRetried = false;
+    this.requestedAt = 0;
+    this.answered = false;
 
     // Bound to this attempt's lifetime. The player hands every candidate route
     // the SAME element, so listeners left behind by a route that failed keep
@@ -431,7 +437,22 @@ export class FlvViewTransport implements ViewTransport {
       LIVE_FLV_CONFIG,
     );
     this.player = player;
+    // Any of these means bytes arrived. STATISTICS_INFO is the only one that
+    // fires before a whole header parsed, so a slow edge counts as answered too.
+    const answeredBy = [
+      flvjs.Events.MEDIA_INFO ?? "media_info",
+      flvjs.Events.METADATA_ARRIVED ?? "metadata_arrived",
+      flvjs.Events.SCRIPTDATA_ARRIVED ?? "scriptdata_arrived",
+      flvjs.Events.STATISTICS_INFO ?? "statistics_info",
+    ];
+    for (const evt of answeredBy) {
+      player.on(evt, (info) => {
+        if (evt !== answeredBy[3] || ((info as { speed?: number } | undefined)?.speed ?? 0) > 0) this.answered = true;
+      });
+    }
     player.on(flvjs.Events.ERROR ?? "error", (_type, _detail, info) => {
+      // An HTTP status is an answer: the edge is reachable, just not serving.
+      if (((info as { code?: number } | undefined)?.code ?? 0) >= 100) this.answered = true;
       // A rung the vendor never produced (the source was smaller than it)
       // answers 403/404 before it ever plays. That is a reason to leave the
       // rung, not the route — after one retry, since a rung warming up answers
@@ -456,7 +477,12 @@ export class FlvViewTransport implements ViewTransport {
       this.bufferingCb?.();
     });
     player.attachMediaElement(video);
+    if (!this.requestedAt) this.requestedAt = Date.now();
     player.load();
+  }
+
+  unansweredMs(): number {
+    return this.answered || !this.requestedAt ? 0 : Date.now() - this.requestedAt;
   }
 
   private teardownPlayer(): void {

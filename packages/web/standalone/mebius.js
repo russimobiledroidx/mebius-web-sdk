@@ -11,7 +11,7 @@
   var __getProtoOf = Object.getPrototypeOf;
   var __hasOwnProp = Object.prototype.hasOwnProperty;
   var __propIsEnum = Object.prototype.propertyIsEnumerable;
-  var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+  var __defNormalProp = (obj, key2, value) => key2 in obj ? __defProp(obj, key2, { enumerable: true, configurable: true, writable: true, value }) : obj[key2] = value;
   var __spreadValues = (a, b) => {
     for (var prop in b || (b = {}))
       if (__hasOwnProp.call(b, prop))
@@ -36,9 +36,9 @@
   };
   var __copyProps = (to, from, except, desc) => {
     if (from && typeof from === "object" || typeof from === "function") {
-      for (let key of __getOwnPropNames(from))
-        if (!__hasOwnProp.call(to, key) && key !== except)
-          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+      for (let key2 of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key2) && key2 !== except)
+          __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
     }
     return to;
   };
@@ -161,8 +161,8 @@
     const func = self.console[type];
     return func ? func.bind(self.console, `${id ? "[" + id + "] " : ""}[${type}] >`) : noop;
   }
-  function getLoggerFn(key, debugConfig, id) {
-    return debugConfig[key] ? debugConfig[key].bind(debugConfig) : consolePrintFn(key, id);
+  function getLoggerFn(key2, debugConfig, id) {
+    return debugConfig[key2] ? debugConfig[key2].bind(debugConfig) : consolePrintFn(key2, id);
   }
   function enableLogs(debugConfig, context, id) {
     const newLogger = createLogger();
@@ -176,16 +176,16 @@
         "warn",
         "error"
       ];
-      keys.forEach((key) => {
-        newLogger[key] = getLoggerFn(key, debugConfig, id);
+      keys.forEach((key2) => {
+        newLogger[key2] = getLoggerFn(key2, debugConfig, id);
       });
       try {
         newLogger.log(`Debug logs enabled for "${context}" in hls.js version ${"1.6.16"}`);
       } catch (e) {
         return createLogger();
       }
-      keys.forEach((key) => {
-        exportedLogger[key] = getLoggerFn(key, debugConfig);
+      keys.forEach((key2) => {
+        exportedLogger[key2] = getLoggerFn(key2, debugConfig);
       });
     } else {
       _extends(exportedLogger, newLogger);
@@ -1602,8 +1602,8 @@
               if (!audioTrackGroup) {
                 throw new Error(`Audio track group ${groupId} not found`);
               }
-              Object.keys(audioTrackGroup.channels).forEach((key) => {
-                acc[key] = (acc[key] || 0) + audioTrackGroup.channels[key];
+              Object.keys(audioTrackGroup.channels).forEach((key2) => {
+                acc[key2] = (acc[key2] || 0) + audioTrackGroup.channels[key2];
               });
             }
             return acc;
@@ -1733,20 +1733,20 @@
     return Math.ceil(Math.max(level.bitrate * 0.9, level.averageBitrate) / 1e3) * 1e3 || 1;
   }
   function getMediaDecodingInfoKey(config2) {
-    let key = "";
+    let key2 = "";
     const {
       audio,
       video
     } = config2;
     if (video) {
       const codec = getCodecsForMimeType(video.contentType);
-      key += `${codec}_r${video.height}x${video.width}f${Math.ceil(video.framerate)}${video.transferFunction || "sd"}_${Math.ceil(video.bitrate / 1e5)}`;
+      key2 += `${codec}_r${video.height}x${video.width}f${Math.ceil(video.framerate)}${video.transferFunction || "sd"}_${Math.ceil(video.bitrate / 1e5)}`;
     }
     if (audio) {
       const codec = getCodecsForMimeType(audio.contentType);
-      key += `${video ? "_" : ""}${codec}_c${audio.channels}`;
+      key2 += `${video ? "_" : ""}${codec}_c${audio.channels}`;
     }
-    return key;
+    return key2;
   }
   function isHdcpLevel(value) {
     return HdcpLevels.indexOf(value) > -1;
@@ -4501,11 +4501,11 @@ ${newDetails.m3u8}`);
     if (params == null) {
       return "";
     }
-    return Object.entries(params).map(([key, value]) => {
+    return Object.entries(params).map(([key2, value]) => {
       if (value === true) {
-        return `;${serializeKey(key)}`;
+        return `;${serializeKey(key2)}`;
       }
-      return `;${serializeKey(key)}=${serializeBareItem(value)}`;
+      return `;${serializeKey(key2)}=${serializeBareItem(value)}`;
     }).join("");
   }
   function serializeItem(value) {
@@ -4526,11 +4526,11 @@ ${newDetails.m3u8}`);
     }
     const entries = dict instanceof Map ? dict.entries() : Object.entries(dict);
     const optionalWhiteSpace = (options === null || options === void 0 ? void 0 : options.whitespace) ? " " : "";
-    return Array.from(entries).map(([key, item]) => {
+    return Array.from(entries).map(([key2, item]) => {
       if (item instanceof SfItem === false) {
         item = new SfItem(item);
       }
-      let output = serializeKey(key);
+      let output = serializeKey(key2);
       if (item.value === true) {
         output += serializeParams(item.params);
       } else {
@@ -4550,7 +4550,7 @@ ${newDetails.m3u8}`);
   function createHeaderMap(headerMap) {
     return Object.keys(headerMap).reduce((acc, field) => {
       var _a;
-      (_a = headerMap[field]) === null || _a === void 0 ? void 0 : _a.forEach((key) => acc[key] = field);
+      (_a = headerMap[field]) === null || _a === void 0 ? void 0 : _a.forEach((key2) => acc[key2] = field);
       return acc;
     }, {});
   }
@@ -4561,16 +4561,16 @@ ${newDetails.m3u8}`);
     }
     const keys = Object.keys(cmcd);
     const custom = customHeaderMap ? createHeaderMap(customHeaderMap) : {};
-    return keys.reduce((acc, key) => {
+    return keys.reduce((acc, key2) => {
       var _a;
-      const field = CMCD_HEADER_MAP[key] || custom[key] || CmcdHeaderField.REQUEST;
+      const field = CMCD_HEADER_MAP[key2] || custom[key2] || CmcdHeaderField.REQUEST;
       const data = (_a = acc[field]) !== null && _a !== void 0 ? _a : acc[field] = {};
-      data[key] = cmcd[key];
+      data[key2] = cmcd[key2];
       return acc;
     }, result);
   }
-  function isTokenField(key) {
-    return ["ot", "sf", "st", "e", "sta"].includes(key);
+  function isTokenField(key2) {
+    return ["ot", "sf", "st", "e", "sta"].includes(key2);
   }
   function isValid(value) {
     if (typeof value === "number") {
@@ -4597,20 +4597,20 @@ ${newDetails.m3u8}`);
     const relativePath = toPath.join("/");
     return relativePath + to.search + to.hash;
   }
-  function isCmcdCustomKey(key) {
-    return CUSTOM_KEY_REGEX.test(key);
+  function isCmcdCustomKey(key2) {
+    return CUSTOM_KEY_REGEX.test(key2);
   }
-  function isCmcdEventKey(key) {
-    return CMCD_COMMON_KEYS.includes(key) || CMCD_EVENT_KEYS.includes(key) || isCmcdCustomKey(key);
+  function isCmcdEventKey(key2) {
+    return CMCD_COMMON_KEYS.includes(key2) || CMCD_EVENT_KEYS.includes(key2) || isCmcdCustomKey(key2);
   }
-  function isCmcdRequestKey(key) {
-    return CMCD_COMMON_KEYS.includes(key) || CMCD_REQUEST_KEYS.includes(key) || isCmcdCustomKey(key);
+  function isCmcdRequestKey(key2) {
+    return CMCD_COMMON_KEYS.includes(key2) || CMCD_REQUEST_KEYS.includes(key2) || isCmcdCustomKey(key2);
   }
-  function isCmcdResponseKey(key) {
-    return CMCD_COMMON_KEYS.includes(key) || CMCD_REQUEST_KEYS.includes(key) || CMCD_RESPONSE_KEYS.includes(key) || isCmcdCustomKey(key);
+  function isCmcdResponseKey(key2) {
+    return CMCD_COMMON_KEYS.includes(key2) || CMCD_REQUEST_KEYS.includes(key2) || CMCD_RESPONSE_KEYS.includes(key2) || isCmcdCustomKey(key2);
   }
-  function isCmcdV1Key(key) {
-    return CMCD_V1_KEYS.includes(key) || isCmcdCustomKey(key);
+  function isCmcdV1Key(key2) {
+    return CMCD_V1_KEYS.includes(key2) || isCmcdCustomKey(key2);
   }
   function prepareCmcdData(obj, options = {}) {
     const results = {};
@@ -4638,32 +4638,32 @@ ${newDetails.m3u8}`);
       reportingMode,
       baseUrl: options.baseUrl
     };
-    keys.sort().forEach((key) => {
-      let value = obj[key];
-      const formatter = formatters[key];
+    keys.sort().forEach((key2) => {
+      let value = obj[key2];
+      const formatter = formatters[key2];
       if (typeof formatter === "function") {
         value = formatter(value, formatterOptions);
       }
-      if (key === "v") {
+      if (key2 === "v") {
         if (version2 === 1) {
           return;
         } else {
           value = version2;
         }
       }
-      if (key == "pr" && value === 1) {
+      if (key2 == "pr" && value === 1) {
         return;
       }
-      if (needsTimestamp && key === "ts" && !isFiniteNumber(value)) {
+      if (needsTimestamp && key2 === "ts" && !isFiniteNumber(value)) {
         value = Date.now();
       }
       if (!isValid(value)) {
         return;
       }
-      if (isTokenField(key) && typeof value === "string") {
+      if (isTokenField(key2) && typeof value === "string") {
         value = new SfToken(value);
       }
-      results[key] = value;
+      results[key2] = value;
     });
     return results;
   }
@@ -4755,9 +4755,9 @@ ${newDetails.m3u8}`);
       url.host = host;
     }
     if (params) {
-      Object.keys(params).sort().forEach((key) => {
-        if (key) {
-          url.searchParams.set(key, params[key]);
+      Object.keys(params).sort().forEach((key2) => {
+        if (key2) {
+          url.searchParams.set(key2, params[key2]);
         }
       });
     }
@@ -5210,8 +5210,8 @@ ${newDetails.m3u8}`);
       frameRateMultiplier: 0,
       tickRate: 0
     };
-    const rateInfo = Object.keys(defaultRateInfo).reduce((result, key) => {
-      result[key] = tt.getAttribute(`ttp:${key}`) || defaultRateInfo[key];
+    const rateInfo = Object.keys(defaultRateInfo).reduce((result, key2) => {
+      result[key2] = tt.getAttribute(`ttp:${key2}`) || defaultRateInfo[key2];
       return result;
     }, {});
     const trim = tt.getAttribute("xml:space") !== "preserve";
@@ -5518,8 +5518,8 @@ ${newDetails.m3u8}`);
       if (Array.isArray(obj)) {
         return obj.map(deepCpy);
       }
-      return Object.keys(obj).reduce((result, key) => {
-        result[key] = deepCpy(obj[key]);
+      return Object.keys(obj).reduce((result, key2) => {
+        result[key2] = deepCpy(obj[key2]);
         return result;
       }, {});
     }
@@ -6210,9 +6210,9 @@ ${newDetails.m3u8}`);
           const levelkeys = this.levelkeys;
           if (levelkeys) {
             var _this$_decryptdata3;
-            const key = levelkeys[keyFormat];
-            if (key && !((_this$_decryptdata3 = this._decryptdata) != null && _this$_decryptdata3.keyId)) {
-              this._decryptdata = key.getDecryptData(this.sn, levelkeys);
+            const key2 = levelkeys[keyFormat];
+            if (key2 && !((_this$_decryptdata3 = this._decryptdata) != null && _this$_decryptdata3.keyId)) {
+              this._decryptdata = key2.getDecryptData(this.sn, levelkeys);
             }
           }
         }
@@ -7745,8 +7745,8 @@ ${newDetails.m3u8}`);
             this.timeRanges[elementaryStream] = timeRange;
           }
           const appendedPartSn = (appendedPart == null ? void 0 : appendedPart.fragment.sn) || -1;
-          Object.keys(this.fragments).forEach((key) => {
-            const fragmentEntity = this.fragments[key];
+          Object.keys(this.fragments).forEach((key2) => {
+            const fragmentEntity = this.fragments[key2];
             if (!fragmentEntity) {
               return;
             }
@@ -7892,8 +7892,8 @@ ${newDetails.m3u8}`);
             bufferPadding,
             fragments
           } = this;
-          Object.keys(fragments).forEach((key) => {
-            const fragmentEntity = fragments[key];
+          Object.keys(fragments).forEach((key2) => {
+            const fragmentEntity = fragments[key2];
             if (!fragmentEntity) {
               return;
             }
@@ -8015,8 +8015,8 @@ ${newDetails.m3u8}`);
           if (withGapOnly && !this.hasGaps) {
             return;
           }
-          Object.keys(this.fragments).forEach((key) => {
-            const fragmentEntity = this.fragments[key];
+          Object.keys(this.fragments).forEach((key2) => {
+            const fragmentEntity = this.fragments[key2];
             if (!fragmentEntity) {
               return;
             }
@@ -8067,13 +8067,13 @@ ${newDetails.m3u8}`);
           this.aesIV = iv;
           this.aesMode = aesMode;
         }
-        decrypt(data, key) {
+        decrypt(data, key2) {
           switch (this.aesMode) {
             case DecrypterAesMode.cbc:
               return this.subtle.decrypt({
                 name: "AES-CBC",
                 iv: this.aesIV
-              }, key, data);
+              }, key2, data);
             case DecrypterAesMode.ctr:
               return this.subtle.decrypt(
                 {
@@ -8082,7 +8082,7 @@ ${newDetails.m3u8}`);
                   length: 64
                 },
                 //64 : NIST SP800-38A standard suggests that the counter should occupy half of the counter block
-                key,
+                key2,
                 data
               );
             default:
@@ -8164,18 +8164,18 @@ ${newDetails.m3u8}`);
           }
         }
         expandKey(keyBuffer) {
-          const key = this.uint8ArrayToUint32Array_(keyBuffer);
+          const key2 = this.uint8ArrayToUint32Array_(keyBuffer);
           let sameKey = true;
           let offset = 0;
-          while (offset < key.length && sameKey) {
-            sameKey = key[offset] === this.key[offset];
+          while (offset < key2.length && sameKey) {
+            sameKey = key2[offset] === this.key[offset];
             offset++;
           }
           if (sameKey) {
             return;
           }
-          this.key = key;
-          const keySize = this.keySize = key.length;
+          this.key = key2;
+          const keySize = this.keySize = key2.length;
           if (keySize !== 4 && keySize !== 6 && keySize !== 8) {
             throw new Error("Invalid aes key size=" + keySize);
           }
@@ -8195,7 +8195,7 @@ ${newDetails.m3u8}`);
           let t;
           for (ksRow = 0; ksRow < ksRows; ksRow++) {
             if (ksRow < keySize) {
-              prev = keySchedule[ksRow] = key[ksRow];
+              prev = keySchedule[ksRow] = key2[ksRow];
               continue;
             }
             t = prev;
@@ -8287,12 +8287,12 @@ ${newDetails.m3u8}`);
         }
       };
       FastAESKey = class {
-        constructor(subtle, key, aesMode) {
+        constructor(subtle, key2, aesMode) {
           this.subtle = void 0;
           this.key = void 0;
           this.aesMode = void 0;
           this.subtle = subtle;
-          this.key = key;
+          this.key = key2;
           this.aesMode = aesMode;
         }
         expandKey() {
@@ -8367,11 +8367,11 @@ ${newDetails.m3u8}`);
             this.softwareDecrypter = null;
           }
         }
-        decrypt(data, key, iv, aesMode) {
+        decrypt(data, key2, iv, aesMode) {
           if (this.useSoftware) {
             return new Promise((resolve, reject) => {
               const dataView = ArrayBuffer.isView(data) ? data : new Uint8Array(data);
-              this.softwareDecrypt(dataView, key, iv, aesMode);
+              this.softwareDecrypt(dataView, key2, iv, aesMode);
               const decryptResult = this.flush();
               if (decryptResult) {
                 resolve(decryptResult.buffer);
@@ -8380,17 +8380,17 @@ ${newDetails.m3u8}`);
               }
             });
           }
-          return this.webCryptoDecrypt(new Uint8Array(data), key, iv, aesMode);
+          return this.webCryptoDecrypt(new Uint8Array(data), key2, iv, aesMode);
         }
         // Software decryption is progressive. Progressive decryption may not return a result on each call. Any cached
         // data is handled in the flush() call
-        softwareDecrypt(data, key, iv, aesMode) {
+        softwareDecrypt(data, key2, iv, aesMode) {
           const {
             currentIV,
             currentResult,
             remainderData
           } = this;
-          if (aesMode !== DecrypterAesMode.cbc || key.byteLength !== 16) {
+          if (aesMode !== DecrypterAesMode.cbc || key2.byteLength !== 16) {
             logger.warn("SoftwareDecrypt: can only handle AES-128-CBC");
             return null;
           }
@@ -8410,7 +8410,7 @@ ${newDetails.m3u8}`);
           if (!softwareDecrypter) {
             softwareDecrypter = this.softwareDecrypter = new AESDecryptor();
           }
-          softwareDecrypter.expandKey(key);
+          softwareDecrypter.expandKey(key2);
           const result = currentResult;
           this.currentResult = softwareDecrypter.decrypt(currentChunk.buffer, 0, iv);
           this.currentIV = currentChunk.slice(-16).buffer;
@@ -8419,13 +8419,13 @@ ${newDetails.m3u8}`);
           }
           return result;
         }
-        webCryptoDecrypt(data, key, iv, aesMode) {
-          if (this.key !== key || !this.fastAesKey) {
+        webCryptoDecrypt(data, key2, iv, aesMode) {
+          if (this.key !== key2 || !this.fastAesKey) {
             if (!this.subtle) {
-              return Promise.resolve(this.onWebCryptoError(data, key, iv, aesMode));
+              return Promise.resolve(this.onWebCryptoError(data, key2, iv, aesMode));
             }
-            this.key = key;
-            this.fastAesKey = new FastAESKey(this.subtle, key, aesMode);
+            this.key = key2;
+            this.fastAesKey = new FastAESKey(this.subtle, key2, aesMode);
           }
           return this.fastAesKey.expandKey().then((aesKey) => {
             if (!this.subtle) {
@@ -8436,15 +8436,15 @@ ${newDetails.m3u8}`);
             return crypto2.decrypt(data.buffer, aesKey);
           }).catch((err) => {
             logger.warn(`[decrypter]: WebCrypto Error, disable WebCrypto API, ${err.name}: ${err.message}`);
-            return this.onWebCryptoError(data, key, iv, aesMode);
+            return this.onWebCryptoError(data, key2, iv, aesMode);
           });
         }
-        onWebCryptoError(data, key, iv, aesMode) {
+        onWebCryptoError(data, key2, iv, aesMode) {
           const enableSoftwareAES = this.enableSoftwareAES;
           if (enableSoftwareAES) {
             this.useSoftware = true;
             this.logEnabled = true;
-            this.softwareDecrypt(data, key, iv, aesMode);
+            this.softwareDecrypt(data, key2, iv, aesMode);
             const decryptResult = this.flush();
             if (decryptResult) {
               return decryptResult.buffer;
@@ -9107,10 +9107,10 @@ ${newDetails.m3u8}`);
           this.tagOrder = (_dateRangeWithSameId$ = dateRangeWithSameId == null ? void 0 : dateRangeWithSameId.tagOrder) != null ? _dateRangeWithSameId$ : tagCount;
           if (dateRangeWithSameId) {
             const previousAttr = dateRangeWithSameId.attr;
-            for (const key in previousAttr) {
-              if (Object.prototype.hasOwnProperty.call(dateRangeAttr, key) && dateRangeAttr[key] !== previousAttr[key]) {
-                logger.warn(`DATERANGE tag attribute: "${key}" does not match for tags with ID: "${dateRangeAttr.ID}"`);
-                this._badValueForSameId = key;
+            for (const key2 in previousAttr) {
+              if (Object.prototype.hasOwnProperty.call(dateRangeAttr, key2) && dateRangeAttr[key2] !== previousAttr[key2]) {
+                logger.warn(`DATERANGE tag attribute: "${key2}" does not match for tags with ID: "${dateRangeAttr.ID}"`);
+                this._badValueForSameId = key2;
                 break;
               }
             }
@@ -9421,8 +9421,8 @@ ${newDetails.m3u8}`);
             this.keyId = new Uint8Array(hexToArrayBuffer(keyId));
           }
         }
-        matches(key) {
-          return key.uri === this.uri && key.method === this.method && key.encrypted === this.encrypted && key.keyFormat === this.keyFormat && arrayValuesMatch(key.keyFormatVersions, this.keyFormatVersions) && optionalArrayValuesMatch(key.iv, this.iv) && optionalArrayValuesMatch(key.keyId, this.keyId);
+        matches(key2) {
+          return key2.uri === this.uri && key2.method === this.method && key2.encrypted === this.encrypted && key2.keyFormat === this.keyFormat && arrayValuesMatch(key2.keyFormatVersions, this.keyFormatVersions) && optionalArrayValuesMatch(key2.iv, this.iv) && optionalArrayValuesMatch(key2.keyId, this.keyId);
         }
         isSupported() {
           if (this.method) {
@@ -12234,9 +12234,9 @@ ${newDetails.m3u8}`);
         constructor() {
           this.VideoSample = null;
         }
-        createVideoSample(key, pts, dts) {
+        createVideoSample(key2, pts, dts) {
           return {
-            key,
+            key: key2,
             frame: false,
             pts,
             dts,
@@ -18494,8 +18494,8 @@ ${this.list("audiovideo")}}`;
               return;
             }
             this.log(`attachTransferred: (bufferCodecEventsTotal ${this.bufferCodecEventsTotal})
-required tracks: ${stringify(requiredTracks, (key, value) => key === "initSegment" ? void 0 : value)};
-transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSegment" ? void 0 : value)}}`);
+required tracks: ${stringify(requiredTracks, (key2, value) => key2 === "initSegment" ? void 0 : value)};
+transfer tracks: ${stringify(transferredTracks, (key2, value) => key2 === "initSegment" ? void 0 : value)}}`);
             if (!isCompatibleTrackChange(transferredTracks, requiredTracks)) {
               data.mediaSource = null;
               data.tracks = void 0;
@@ -20192,8 +20192,8 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
             includeKeys
           } = this;
           if (includeKeys) {
-            data = Object.keys(data).reduce((acc, key) => {
-              includeKeys.includes(key) && (acc[key] = data[key]);
+            data = Object.keys(data).reduce((acc, key2) => {
+              includeKeys.includes(key2) && (acc[key2] = data[key2]);
               return acc;
             }, {});
           }
@@ -29361,8 +29361,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
                 const cues = (_dateRangeCuesAppende = dateRangeCuesAppended[id]) == null ? void 0 : _dateRangeCuesAppende.cues;
                 delete dateRangeCuesAppended[id];
                 if (cues) {
-                  Object.keys(cues).forEach((key) => {
-                    const cue = cues[key];
+                  Object.keys(cues).forEach((key2) => {
+                    const cue = cues[key2];
                     if (cue) {
                       cue.removeEventListener("enter", this.onEventCueEnter);
                       try {
@@ -29414,11 +29414,11 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
             }
             const attributes = Object.keys(dateRange.attr);
             for (let j = 0; j < attributes.length; j++) {
-              const key = attributes[j];
-              if (!isDateRangeCueAttribute(key)) {
+              const key2 = attributes[j];
+              if (!isDateRangeCueAttribute(key2)) {
                 continue;
               }
-              const cue = cues[key];
+              const cue = cues[key2];
               if (cue) {
                 if (durationKnown && !(appendedDateRangeCues != null && appendedDateRangeCues.durationKnown)) {
                   cue.endTime = endTime;
@@ -29427,21 +29427,21 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
                   cue.endTime = endTime;
                 }
               } else if (Cue) {
-                let data = dateRange.attr[key];
-                if (isSCTE35Attribute(key)) {
+                let data = dateRange.attr[key2];
+                if (isSCTE35Attribute(key2)) {
                   data = hexToArrayBuffer(data);
                 }
                 const payload = {
-                  key,
+                  key: key2,
                   data
                 };
                 const _cue = createCueWithDataFields(Cue, startTime, endTime, payload, MetadataSchema.dateRange);
                 if (_cue) {
                   _cue.id = id;
                   this.id3Track.addCue(_cue);
-                  cues[key] = _cue;
+                  cues[key2] = _cue;
                   if (interstitialsController) {
-                    if (key === "X-ASSET-LIST" || key === "X-ASSET-URL") {
+                    if (key2 === "X-ASSET-LIST" || key2 === "X-ASSET-URL") {
                       _cue.addEventListener("enter", this.onEventCueEnter);
                     }
                   }
@@ -33915,12 +33915,12 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
                     }
                     if (arguments.length === 0) {
                       var keys = Object.keys(events);
-                      var key;
+                      var key2;
                       for (i = 0; i < keys.length; ++i) {
-                        key = keys[i];
-                        if (key === "removeListener")
+                        key2 = keys[i];
+                        if (key2 === "removeListener")
                           continue;
-                        this.removeAllListeners(key);
+                        this.removeAllListeners(key2);
                       }
                       this.removeAllListeners("removeListener");
                       this._events = /* @__PURE__ */ Object.create(null);
@@ -34155,8 +34155,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
                   }
                   function hasValuesInQueues(queues) {
                     var keys = Object.keys(queues);
-                    return keys.reduce(function(hasValues, key) {
-                      return hasValues || queues[key].length > 0;
+                    return keys.reduce(function(hasValues, key2) {
+                      return hasValues || queues[key2].length > 0;
                     }, false);
                   }
                   function getRequiredModules(sources, moduleId) {
@@ -37664,9 +37664,9 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
                         var headers = new self.Headers();
                         if (typeof seekConfig.headers === "object") {
                           var configHeaders = seekConfig.headers;
-                          for (var key in configHeaders) {
-                            if (configHeaders.hasOwnProperty(key)) {
-                              headers.append(key, configHeaders[key]);
+                          for (var key2 in configHeaders) {
+                            if (configHeaders.hasOwnProperty(key2)) {
+                              headers.append(key2, configHeaders[key2]);
                             }
                           }
                         }
@@ -37680,8 +37680,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
                           referrerPolicy: "no-referrer-when-downgrade"
                         };
                         if (typeof this._config.headers === "object") {
-                          for (var key in this._config.headers) {
-                            headers.append(key, this._config.headers[key]);
+                          for (var key2 in this._config.headers) {
+                            headers.append(key2, this._config.headers[key2]);
                           }
                         }
                         if (dataSource.cors === false) {
@@ -39018,17 +39018,17 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
                         }
                         if (typeof seekConfig.headers === "object") {
                           var headers = seekConfig.headers;
-                          for (var key in headers) {
-                            if (headers.hasOwnProperty(key)) {
-                              xhr.setRequestHeader(key, headers[key]);
+                          for (var key2 in headers) {
+                            if (headers.hasOwnProperty(key2)) {
+                              xhr.setRequestHeader(key2, headers[key2]);
                             }
                           }
                         }
                         if (typeof this._config.headers === "object") {
                           var headers = this._config.headers;
-                          for (var key in headers) {
-                            if (headers.hasOwnProperty(key)) {
-                              xhr.setRequestHeader(key, headers[key]);
+                          for (var key2 in headers) {
+                            if (headers.hasOwnProperty(key2)) {
+                              xhr.setRequestHeader(key2, headers[key2]);
                             }
                           }
                         }
@@ -39287,17 +39287,17 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
                         }
                         if (typeof seekConfig.headers === "object") {
                           var headers = seekConfig.headers;
-                          for (var key in headers) {
-                            if (headers.hasOwnProperty(key)) {
-                              xhr.setRequestHeader(key, headers[key]);
+                          for (var key2 in headers) {
+                            if (headers.hasOwnProperty(key2)) {
+                              xhr.setRequestHeader(key2, headers[key2]);
                             }
                           }
                         }
                         if (typeof this._config.headers === "object") {
                           var headers = this._config.headers;
-                          for (var key in headers) {
-                            if (headers.hasOwnProperty(key)) {
-                              xhr.setRequestHeader(key, headers[key]);
+                          for (var key2 in headers) {
+                            if (headers.hasOwnProperty(key2)) {
+                              xhr.setRequestHeader(key2, headers[key2]);
                             }
                           }
                         }
@@ -41989,9 +41989,9 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
                     }
                     browser.name = matched.browser;
                     browser.platform = matched.platform;
-                    for (var key in Browser) {
-                      if (Browser.hasOwnProperty(key)) {
-                        delete Browser[key];
+                    for (var key2 in Browser) {
+                      if (Browser.hasOwnProperty(key2)) {
+                        delete Browser[key2];
                       }
                     }
                     Object.assign(Browser, browser);
@@ -42448,9 +42448,9 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
                           for (var i = 1; i < arguments.length; i++) {
                             var source = arguments[i];
                             if (source !== void 0 && source !== null) {
-                              for (var key in source) {
-                                if (source.hasOwnProperty(key)) {
-                                  output[key] = source[key];
+                              for (var key2 in source) {
+                                if (source.hasOwnProperty(key2)) {
+                                  output[key2] = source[key2];
                                 }
                               }
                             }
@@ -42581,9 +42581,9 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
             })();
             !(function() {
               __webpack_require__.d = function(exports2, definition) {
-                for (var key in definition) {
-                  if (__webpack_require__.o(definition, key) && !__webpack_require__.o(exports2, key)) {
-                    Object.defineProperty(exports2, key, { enumerable: true, get: definition[key] });
+                for (var key2 in definition) {
+                  if (__webpack_require__.o(definition, key2) && !__webpack_require__.o(exports2, key2)) {
+                    Object.defineProperty(exports2, key2, { enumerable: true, get: definition[key2] });
                   }
                 }
               };
@@ -43105,6 +43105,10 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       this.loadedUrl = null;
       /** hls.js level pinned by a pick, or -1 under auto. */
       this.level = -1;
+      /** When this attempt's first request went out; 0 before. See unansweredMs(). */
+      this.requestedAt = 0;
+      /** True once the server answered anything: an HTTP status or the playlist. */
+      this.answered = false;
       /** True when playback only started because the element had to be muted. */
       this.mutedByPolicy = false;
     }
@@ -43164,6 +43168,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       this.url = this.deliveryPath ? this.signaling.deliveryUrl(this.deliveryPath) : this.signaling.scalePlaylistUrl(streamId);
       this.level = -1;
       this.announced = "";
+      this.requestedAt = 0;
+      this.answered = false;
       this.listeners = new AbortController();
       const { signal } = this.listeners;
       video.addEventListener("ended", () => {
@@ -43219,14 +43225,18 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
         }
       }));
       this.hls = hls;
+      hls.on(Hls2.Events.MANIFEST_LOADED, () => {
+        this.answered = true;
+      });
       hls.on(Hls2.Events.ERROR, (_evt, data) => {
-        var _a, _b, _c, _d;
-        if (this.level !== -1 && data.details === Hls2.ErrorDetails.LEVEL_LOAD_ERROR && isMissingRung((_a = data.response) == null ? void 0 : _a.code) && !((_c = hls.levels[(_b = data.level) != null ? _b : -1]) == null ? void 0 : _c.details)) {
+        var _a, _b, _c, _d, _e, _f;
+        if (((_b = (_a = data.response) == null ? void 0 : _a.code) != null ? _b : 0) >= 100) this.answered = true;
+        if (this.level !== -1 && data.details === Hls2.ErrorDetails.LEVEL_LOAD_ERROR && isMissingRung((_c = data.response) == null ? void 0 : _c.code) && !((_e = hls.levels[(_d = data.level) != null ? _d : -1]) == null ? void 0 : _e.details)) {
           this.prefs.selected = "auto";
           void this.applyQuality();
           return;
         }
-        if (data.fatal) (_d = this.bufferingCb) == null ? void 0 : _d.call(this);
+        if (data.fatal) (_f = this.bufferingCb) == null ? void 0 : _f.call(this);
       });
       if (this.renditions.length > 0) {
         hls.on(Hls2.Events.MANIFEST_PARSED, () => {
@@ -43241,6 +43251,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       }
       const url = this.masterUrl();
       this.loadedUrl = url;
+      this.requestedAt = Date.now();
       hls.loadSource(url);
       hls.attachMedia(video);
       this.mutedByPolicy = (await playWithAutoplayFallback(video)).mutedByPolicy;
@@ -43278,9 +43289,9 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     announce() {
       var _a;
       const change = this.currentQuality();
-      const key = `${change.id}|${change.auto}`;
-      if (key === this.announced) return;
-      this.announced = key;
+      const key2 = `${change.id}|${change.auto}`;
+      if (key2 === this.announced) return;
+      this.announced = key2;
       (_a = this.qualityCb) == null ? void 0 : _a.call(this, change);
     }
     /**
@@ -43311,6 +43322,10 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
         }
       }
       this.announce();
+    }
+    /** Native playback reports nothing before the picture; it never counts as unanswered. */
+    unansweredMs() {
+      return this.answered || !this.requestedAt ? 0 : Date.now() - this.requestedAt;
     }
     async stop() {
       var _a, _b;
@@ -43461,6 +43476,10 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
        * not at all, or a slow start alone would demote the viewer.
        */
       this.inStall = true;
+      /** When this attempt's first request went out; 0 before. See unansweredMs(). */
+      this.requestedAt = 0;
+      /** True once the server answered anything: an HTTP status, metadata or bytes. */
+      this.answered = false;
       /** True when playback only started because the element had to be muted. */
       this.mutedByPolicy = false;
       /** Decoded-frame count and timestamp of the previous getStats() call. */
@@ -43497,6 +43516,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       this.lastSeekAt = 0;
       this.rungPlayed = false;
       this.rungRetried = false;
+      this.requestedAt = 0;
+      this.answered = false;
       this.listeners = new AbortController();
       const { signal } = this.listeners;
       video.addEventListener("ended", () => {
@@ -43554,14 +43575,27 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       this.mutedByPolicy = (await firstPlay).mutedByPolicy;
     }
     attachPlayer(flvjs, video, url, withAudio) {
-      var _a;
+      var _a, _b, _c, _d, _e;
       const player = flvjs.createPlayer(
         __spreadValues({ type: "flv", url, isLive: true }, withAudio ? {} : { hasAudio: false }),
         LIVE_FLV_CONFIG
       );
       this.player = player;
-      player.on((_a = flvjs.Events.ERROR) != null ? _a : "error", (_type, _detail, info) => {
-        var _a2;
+      const answeredBy = [
+        (_a = flvjs.Events.MEDIA_INFO) != null ? _a : "media_info",
+        (_b = flvjs.Events.METADATA_ARRIVED) != null ? _b : "metadata_arrived",
+        (_c = flvjs.Events.SCRIPTDATA_ARRIVED) != null ? _c : "scriptdata_arrived",
+        (_d = flvjs.Events.STATISTICS_INFO) != null ? _d : "statistics_info"
+      ];
+      for (const evt of answeredBy) {
+        player.on(evt, (info) => {
+          var _a2;
+          if (evt !== answeredBy[3] || ((_a2 = info == null ? void 0 : info.speed) != null ? _a2 : 0) > 0) this.answered = true;
+        });
+      }
+      player.on((_e = flvjs.Events.ERROR) != null ? _e : "error", (_type, _detail, info) => {
+        var _a2, _b2;
+        if (((_a2 = info == null ? void 0 : info.code) != null ? _a2 : 0) >= 100) this.answered = true;
         if (this.rung && !this.rungPlayed && isMissingRung(info == null ? void 0 : info.code)) {
           if (!this.rungRetried) {
             this.rungRetried = true;
@@ -43578,10 +43612,14 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
           if (this.stepDown()) return;
           this.announce();
         }
-        (_a2 = this.bufferingCb) == null ? void 0 : _a2.call(this);
+        (_b2 = this.bufferingCb) == null ? void 0 : _b2.call(this);
       });
       player.attachMediaElement(video);
+      if (!this.requestedAt) this.requestedAt = Date.now();
       player.load();
+    }
+    unansweredMs() {
+      return this.answered || !this.requestedAt ? 0 : Date.now() - this.requestedAt;
     }
     teardownPlayer() {
       if (!this.player) return;
@@ -43627,9 +43665,9 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     announce() {
       var _a;
       const change = this.currentQuality();
-      const key = `${change.id}|${change.auto}`;
-      if (key === this.announced) return;
-      this.announced = key;
+      const key2 = `${change.id}|${change.auto}`;
+      if (key2 === this.announced) return;
+      this.announced = key2;
       (_a = this.qualityCb) == null ? void 0 : _a.call(this, change);
     }
     /** Counts a distinct stall and, under "auto", steps down once there are enough. */
@@ -43762,6 +43800,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
   var KIND_FAST = "fast";
   var KIND_WIDE = "wide";
   var KIND_LOCAL = "local";
+  var CDN_ROUTES = [KIND_FAST, KIND_WIDE];
   function onRoute(t, route) {
     t.route = route;
     return t;
@@ -43805,7 +43844,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
   }
 
   // src/internal/telemetry.ts
-  var SDK_VERSION = true ? `web/${"0.11.0"}` : "web/dev";
+  var SDK_VERSION = true ? `web/${"0.11.1"}` : "web/dev";
   var FLUSH_INTERVAL_MS = 15e3;
   var MAX_BATCH = 64;
   function describeDevice() {
@@ -44221,9 +44260,36 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     }
   };
 
+  // src/internal/route-memory.ts
+  var ROUTE_MEMORY_TTL_MS = 10 * 6e4;
+  var key = (host, kind) => `mebius.route-unreachable:${host}:${kind}`;
+  function isRememberedUnreachable(host, kind, nowMs = Date.now()) {
+    try {
+      const at = Number(sessionStorage.getItem(key(host, kind)));
+      return at > 0 && nowMs - at < ROUTE_MEMORY_TTL_MS;
+    } catch (e) {
+      return false;
+    }
+  }
+  function rememberUnreachable(host, kind, nowMs = Date.now()) {
+    try {
+      sessionStorage.setItem(key(host, kind), String(nowMs));
+    } catch (e) {
+    }
+  }
+  function forgetUnreachable(host, kind) {
+    try {
+      sessionStorage.removeItem(key(host, kind));
+    } catch (e) {
+    }
+  }
+
   // src/player.ts
   var STATS_INTERVAL_MS2 = 2e3;
   var FIRST_FRAME_TIMEOUT_MS = 8e3;
+  var LOCAL_FIRST_FRAME_TIMEOUT_MS = 15e3;
+  var NO_ANSWER_MS = 2e3;
+  var NO_ANSWER_POLL_MS = 250;
   var STALL_RECOVERY_MS = 1e4;
   var MAX_RECOVERY_ATTEMPTS = 5;
   var RECOVERY_BASE_MS = 1e3;
@@ -44277,6 +44343,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
        * route — which is what carries them across a failover or a recovery reopen.
        */
       this.prefs = defaultQualityPrefs();
+      this.gatewayHost = signaling.host();
       this.candidates = createViewCandidates(
         (_a = options.mode) != null ? _a : "auto",
         signaling,
@@ -44340,14 +44407,18 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       const abort = new AbortController();
       this.openAbort = abort;
       let lastError = null;
-      for (const candidate of this.candidates) {
+      const unreachable = (c) => !!c.route && CDN_ROUTES.includes(c.route) && isRememberedUnreachable(this.gatewayHost, c.route);
+      let order = [...this.candidates.filter((c) => !unreachable(c)), ...this.candidates.filter(unreachable)];
+      for (let i = 0; i < order.length; i += 1) {
+        const candidate = order[i];
         if (this.session !== session) return null;
         try {
           resetVideoElement(video);
           this.attach(candidate);
           this.opening = candidate;
-          await candidate.start(streamId, video);
-          if (this.session === session && await hasFirstFrame(video, abort.signal) && this.session === session) {
+          const outcome = await firstFrame(candidate, streamId, video, abort.signal);
+          if (outcome === "frame" && this.session === session) {
+            if (candidate.route) forgetUnreachable(this.gatewayHost, candidate.route);
             this.opening = null;
             this.transport = candidate;
             this.playing = true;
@@ -44368,6 +44439,12 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
             if (candidate.route) this.emit("route", { kind: candidate.route });
             this.emit("playing", { streamId });
             return null;
+          }
+          if (outcome === "unanswered" && candidate.route && CDN_ROUTES.includes(candidate.route)) {
+            for (const kind of CDN_ROUTES) rememberUnreachable(this.gatewayHost, kind);
+            const rest = order.slice(i + 1);
+            const viaCdn = (c) => !!c.route && CDN_ROUTES.includes(c.route);
+            order = [...order.slice(0, i + 1), ...rest.filter((c) => !viaCdn(c)), ...rest.filter(viaCdn)];
           }
           lastError = mebiusError("CONNECTION_FAILED", "A Mebius route delivered no video.");
         } catch (cause) {
@@ -44699,23 +44776,38 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       this.statsTimer = null;
     }
   };
-  function hasFirstFrame(video, signal) {
-    if (signal == null ? void 0 : signal.aborted) return Promise.resolve(false);
-    if (video.currentTime > 0 && !video.paused) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      const done = (ok) => {
+  function firstFrame(route, streamId, video, signal) {
+    if (signal.aborted) return Promise.resolve("aborted");
+    const budgetMs = route.route === "local" ? LOCAL_FIRST_FRAME_TIMEOUT_MS : FIRST_FRAME_TIMEOUT_MS;
+    const cdn = !!route.route && CDN_ROUTES.includes(route.route) && !!route.unansweredMs;
+    return new Promise((resolve, reject) => {
+      let started = false;
+      const finish = (settle) => {
         clearTimeout(timer);
+        clearInterval(poll);
         video.removeEventListener("timeupdate", onTime);
-        signal == null ? void 0 : signal.removeEventListener("abort", onAbort);
-        resolve(ok);
+        signal.removeEventListener("abort", onAbort);
+        settle();
       };
+      const done = (outcome) => finish(() => resolve(outcome));
       const onTime = () => {
-        if (video.currentTime > 0) done(true);
+        if (started && video.currentTime > 0) done("frame");
       };
-      const onAbort = () => done(false);
-      const timer = setTimeout(() => done(false), FIRST_FRAME_TIMEOUT_MS);
+      const onAbort = () => done("aborted");
+      const timer = setTimeout(() => done("timeout"), budgetMs);
+      const poll = cdn ? setInterval(() => {
+        var _a, _b;
+        if (((_b = (_a = route.unansweredMs) == null ? void 0 : _a.call(route)) != null ? _b : 0) >= NO_ANSWER_MS) done("unanswered");
+      }, NO_ANSWER_POLL_MS) : void 0;
       video.addEventListener("timeupdate", onTime);
-      signal == null ? void 0 : signal.addEventListener("abort", onAbort);
+      signal.addEventListener("abort", onAbort);
+      route.start(streamId, video).then(
+        () => {
+          started = true;
+          if (video.currentTime > 0 && !video.paused) done("frame");
+        },
+        (cause) => finish(() => reject(cause))
+      );
     });
   }
 
@@ -44735,6 +44827,14 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
      */
     setToken(token) {
       this.token = token;
+    }
+    /** The gateway's host, e.g. `gw.example.com`; "" when the address does not parse. */
+    host() {
+      try {
+        return new URL(this.gateway).host;
+      } catch (e) {
+        return "";
+      }
     }
     /** The current access token, for transports that must re-stamp their own URLs. */
     accessToken() {
@@ -45154,12 +45254,12 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     return typeof (c == null ? void 0 : c.deviceId) === "string" && !!c.deviceId && typeof c.deviceSecret === "string" && !!c.deviceSecret;
   }
   function localCredentials(gateway) {
-    const key = `mebius.screen.device:${gateway.replace(/\/+$/, "")}`;
+    const key2 = `mebius.screen.device:${gateway.replace(/\/+$/, "")}`;
     return {
       load() {
         var _a;
         try {
-          const parsed = JSON.parse((_a = localStorage.getItem(key)) != null ? _a : "null");
+          const parsed = JSON.parse((_a = localStorage.getItem(key2)) != null ? _a : "null");
           return isCredentials(parsed) ? parsed : null;
         } catch (e) {
           return null;
@@ -45167,13 +45267,13 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       },
       save(credentials) {
         try {
-          localStorage.setItem(key, JSON.stringify(credentials));
+          localStorage.setItem(key2, JSON.stringify(credentials));
         } catch (e) {
         }
       },
       clear() {
         try {
-          localStorage.removeItem(key);
+          localStorage.removeItem(key2);
         } catch (e) {
         }
       }
@@ -45537,7 +45637,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
         sender.push({ type: "wheel", dx: clamp(ev.deltaX), dy: clamp(ev.deltaY) });
       };
       const releaseKeys = () => {
-        for (const key of keys) sender.push({ type: "keyup", key });
+        for (const key2 of keys) sender.push({ type: "keyup", key: key2 });
         keys.clear();
       };
       const onKey = (ev) => {

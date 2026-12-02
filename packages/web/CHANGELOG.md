@@ -1,5 +1,11 @@
 # @mebius-io/web
 
+## 0.11.1
+
+### Patch Changes
+
+- Faster first picture when the CDN edge cannot be reached. A CDN route (fast/wide) whose request has had no answer at all after 2 s is abandoned straight away and the player goes to the origin route, skipping the other CDN route behind the same edge; a route that answered keeps its full 8 s budget. The first-frame budget now also covers a route's start(), which on a route that never delivers never settled. Unreachable CDN routes are remembered per tab (sessionStorage, 10 minutes, per gateway host) so a room switch or recovery starts on the route that worked; after that the CDN is tried first again. The origin route gets a 15 s first-frame budget.
+
 ## 0.11.0
 
 ### Minor Changes

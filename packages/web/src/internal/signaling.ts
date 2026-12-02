@@ -54,6 +54,15 @@ export class SignalingClient {
     this.token = token;
   }
 
+  /** The gateway's host, e.g. `gw.example.com`; "" when the address does not parse. */
+  host(): string {
+    try {
+      return new URL(this.gateway).host;
+    } catch {
+      return "";
+    }
+  }
+
   /** The current access token, for transports that must re-stamp their own URLs. */
   accessToken(): string {
     return this.token;
