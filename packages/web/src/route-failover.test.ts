@@ -306,3 +306,105 @@ describe("the origin route's first-frame budget", () => {
     expect(local.starts).toBe(1);
   });
 });
+
+/**
+ * A CDN-only tenant (Bunny: the gateway lists `[wide]` and no `local`) has no
+ * origin to fall to. Abandoning its CDN route after 2s, or failing play() to an
+ * app whose only move is a new play token, both turn a slow or briefly dead
+ * edge into no picture plus a loop against the API. The CDN is retried instead.
+ */
+describe("a CDN-only list (no `local`: nothing to fall back to)", () => {
+  /** A `wide` route that never answers until `up()`, then delivers at once. */
+  const flakyWide = () => {
+    const r = route("wide", { answerAfterMs: null, frameAfterMs: null });
+    const dead = r.start.bind(r);
+    let live = false;
+    r.start = (id: string, video: HTMLVideoElement) => {
+      if (!live) return dead(id, video);
+      r.starts += 1;
+      (video as unknown as StubVideo).frame();
+      return Promise.resolve();
+    };
+    return Object.assign(r, { up: () => void (live = true) });
+  };
+
+  it("keeps the full 8s budget on an unanswered route and never remembers it as unreachable", async () => {
+    const wide = route("wide", { answerAfterMs: null, frameAfterMs: null });
+    void playerWith([wide]).play("s1", videoEl());
+
+    await vi.advanceTimersByTimeAsync(7_900);
+    expect(wide.stops).toBe(0); // no 2s cut: there is nowhere better to go
+    await vi.advanceTimersByTimeAsync(200);
+    expect(wide.stops).toBe(1);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("retries the CDN with backoff, showing buffering, and play() resolves once it delivers", async () => {
+    const wide = flakyWide();
+    const p = playerWith([wide]);
+    let buffering = 0;
+    p.on("buffering", () => (buffering += 1));
+    let result = "pending";
+    void p.play("s1", videoEl()).then(
+      () => (result = "played"),
+      () => (result = "failed"),
+    );
+
+    await vi.advanceTimersByTimeAsync(8_100); // first walk timed out
+    expect(result).toBe("pending"); // not handed to the app
+    expect(buffering).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000); // 1s backoff, then the second try
+    expect(wide.starts).toBe(2);
+
+    wide.up();
+    await vi.advanceTimersByTimeAsync(8_000 + 2_000); // second try times out, 2s backoff, third try plays
+    expect(result).toBe("played");
+    expect(p.route).toBe("wide");
+    expect(wide.starts).toBe(3);
+    expect(buffering).toBe(1);
+  });
+
+  it("gives up after the recovery budget with one rejected play(), not a loop", async () => {
+    const wide = route("wide", { answerAfterMs: null, frameAfterMs: null });
+    const result = playerWith([wide])
+      .play("s1", videoEl())
+      .then(
+        () => "played",
+        () => "failed",
+      );
+
+    // 6 walks of 8s + backoff 1+2+4+8+16s.
+    await vi.advanceTimersByTimeAsync(6 * 8_000 + 31_000 - 500);
+    expect(wide.starts).toBe(6);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await result).toBe("failed");
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(wide.starts).toBe(6);
+  });
+
+  it("stop() during the backoff resolves play() and opens nothing more", async () => {
+    const wide = route("wide", { answerAfterMs: null, frameAfterMs: null });
+    const p = playerWith([wide]);
+    const result = p.play("s1", videoEl()).then(
+      () => "resolved",
+      () => "failed",
+    );
+    await vi.advanceTimersByTimeAsync(8_500);
+    await p.stop();
+    expect(await result).toBe("resolved");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(wide.starts).toBe(1);
+  });
+
+  it("refuses a second play() while retrying, so one element never gets two routes", async () => {
+    const wide = route("wide", { answerAfterMs: null, frameAfterMs: null });
+    const p = playerWith([wide]);
+    const video = videoEl();
+    void p.play("s1", video).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(8_500); // inside the first backoff
+    void p.play("s1", video).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(wide.starts).toBe(2); // the retry only, not a parallel walk
+    expect(wide.running).toBe(1);
+  });
+});
