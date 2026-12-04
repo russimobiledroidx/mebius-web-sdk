@@ -1,5 +1,11 @@
 # @mebius-io/web
 
+## 0.11.3
+
+### Patch Changes
+
+- Short-lived CDN links no longer end playback. When the gateway redirects a scale route to a CDN link signed in its path (Bunny: `/bcdn_token=…&token_path=…&expires=…/`), the player asks the gateway again with the current play token 60-90 s before `expires` (less for a link shorter than 2 minutes, never more often than every 15 s, once a minute if the device clock makes the link look expired already), reads the new link from where the redirect ends, and moves every later playlist and segment request in that directory onto it, with no reload and no stall. A 403 on such a link gets one immediate refresh-and-retry of that request before the error reaches the normal recovery path; requests refused together share one refresh, and a refresh that has not answered in 10 s counts as failed. Only a redirect from the gateway itself is tracked, so the play token never goes anywhere else; a directory nothing has requested since its last refresh (a rendition switched away from) is not refreshed. On browsers without Media Source (iPhone before iOS 17.1), which cannot have their requests rewritten and keep re-requesting the redirected link until it answers 403, the player looks once at where the gateway sends the address (one extra request per open on a CDN route, up to two more if that look fails) and, for a path-signed link only, points the element at the gateway again shortly before each link expires: a short rebuffer at the live edge instead of a freeze. A paused viewer is left alone. Every other link (origin, CDNetworks, query-string tokens) plays exactly as in 0.11.2.
+
 ## 0.11.2
 
 ### Patch Changes
