@@ -19,6 +19,7 @@ import {
   type ViewTransport,
 } from "./transport.js";
 import { playWithAutoplayFallback } from "./autoplay.js";
+import { SignedLinks } from "./signed-link.js";
 
 // Loaded on demand so it never weighs down low-latency-only apps.
 type HlsModule = typeof import("hls.js");
@@ -71,25 +72,73 @@ export function withCurrentToken(url: string, token: string): string {
  * carries the original token, and they all start failing the moment it expires.
  * Rewriting at load time is the only point where a long watch can pick up a new
  * credential without tearing the player down and re-buffering.
+ *
+ * The same holds for a CDN link signed in its path (see SignedLinks): every
+ * request is moved onto the newest link for its directory, and a 403 on one is
+ * refreshed and retried once, in place, before hls.js ever hears of it. URLs
+ * that are neither pass through exactly as before.
  */
 function tokenRestampingLoader(
   Hls: HlsModule["default"],
   currentToken: () => string,
+  links: SignedLinks,
 ): HlsConfigLoader {
   const Base = Hls.DefaultConfig.loader as unknown as LoaderCtor;
   return class TokenRestampingLoader extends Base {
-    override load(context: { url: string }, config: unknown, callbacks: unknown): void {
-      context.url = withCurrentToken(context.url, currentToken());
-      super.load(context, config, callbacks);
+    /** hls.js aborted or destroyed this load: a retry waiting on a refresh must not run. */
+    private cancelled = false;
+
+    override load(context: LoaderContext, config: unknown, callbacks: LoaderCallbacks<LoaderContext>): void {
+      context.url = links.rewrite(withCurrentToken(context.url, currentToken()));
+      let retried = false;
+      super.load(context, config, {
+        ...callbacks,
+        onSuccess: (response, stats, ctx, details) => {
+          links.seen(ctx.url, response.url);
+          callbacks.onSuccess(response, stats, ctx, details);
+        },
+        onError: (error, ctx, details, stats) => {
+          const retry = (this as { loadInternal?: () => void }).loadInternal;
+          if (retried || error.code !== 403 || !retry || !links.owns(ctx.url)) {
+            callbacks.onError(error, ctx, details, stats);
+            return;
+          }
+          retried = true;
+          void links.renew(ctx.url).then((url) => {
+            if (this.cancelled) return;
+            if (url === null) {
+              callbacks.onError(error, ctx, details, stats);
+              return;
+            }
+            // hls.js's own retry path: same loader, same stats, the new URL.
+            ctx.url = url;
+            retry.call(this);
+          });
+        },
+      });
+    }
+
+    override abort(): void {
+      this.cancelled = true;
+      super.abort();
+    }
+
+    override destroy(): void {
+      this.cancelled = true;
+      super.destroy();
     }
   } as unknown as HlsConfigLoader;
 }
 
 /** Structural shape of the media library's loader, kept local to this file. */
 type LoaderCtor = new (config: unknown) => {
-  load(context: { url: string }, config: unknown, callbacks: unknown): void;
+  load(context: LoaderContext, config: unknown, callbacks: LoaderCallbacks<LoaderContext>): void;
+  abort(): void;
+  destroy(): void;
 };
 type HlsConfigLoader = import("hls.js").HlsConfig["loader"];
+type LoaderContext = import("hls.js").LoaderContext;
+type LoaderCallbacks<T extends LoaderContext> = import("hls.js").LoaderCallbacks<T>;
 
 export class HlsViewTransport implements ViewTransport {
   readonly kind = "hls" as const;
@@ -114,6 +163,8 @@ export class HlsViewTransport implements ViewTransport {
   private requestedAt = 0;
   /** True once the server answered anything: an HTTP status or the playlist. */
   private answered = false;
+  /** This attempt's path-signed CDN links (hls.js only); see SignedLinks. */
+  private links: SignedLinks | null = null;
 
   /**
    * deliveryPath, when given, is a gateway-relative path from the gateway's own
@@ -284,9 +335,11 @@ export class HlsViewTransport implements ViewTransport {
     // that warm-up window into a hard candidate failure. 5 retries with backoff
     // capped at 2s covers ~10s of warm-up and costs nothing once the edge is hot.
     // See retryWarmupNotFound for why the predicate is mandatory, not decoration.
+    const links = new SignedLinks((url) => withCurrentToken(url, this.signaling.accessToken()));
+    this.links = links;
     const hls = new Hls({
       maxLiveSyncPlaybackRate: 1.1,
-      loader: tokenRestampingLoader(Hls, () => this.signaling.accessToken()),
+      loader: tokenRestampingLoader(Hls, () => this.signaling.accessToken(), links),
       // Only when the app actually asked. Left alone, the library follows the
       // playlist's own HOLD-BACK, which the server measured from the segments it
       // is producing — a number guessed here would only override a real one.
@@ -439,6 +492,8 @@ export class HlsViewTransport implements ViewTransport {
   async stop(): Promise<void> {
     this.listeners?.abort();
     this.listeners = null;
+    this.links?.stop();
+    this.links = null;
     this.hls?.destroy();
     this.hls = null;
     this.url = null;

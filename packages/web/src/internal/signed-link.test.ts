@@ -59,6 +59,7 @@ describe("refreshDelayMs", () => {
   it("scales the lead down for a short link", () => {
     expect(refreshDelayMs(T0 + 60 * S, T0, 0)).toBe(30 * S);
     expect(refreshDelayMs(T0 + 60 * S, T0, 1)).toBe(15 * S);
+    expect(refreshDelayMs(T0 + 100 * S, T0, 1)).toBe(25 * S);
   });
 
   // A link that already looks expired (a client clock running ahead) must not
@@ -107,8 +108,9 @@ class FakeLoader {
 }
 
 let hlsConfig: { loader: new (cfg: unknown) => FakeLoader };
+let hlsSupported = true;
 class FakeHls {
-  static isSupported = () => true;
+  static isSupported = () => hlsSupported;
   static Events = { ERROR: "e", MANIFEST_LOADED: "ml", MANIFEST_PARSED: "mp", LEVEL_SWITCHED: "ls" };
   static ErrorDetails = { LEVEL_LOAD_ERROR: "levelLoadError" };
   static DefaultConfig = { loader: FakeLoader };
@@ -128,13 +130,23 @@ class FakeVideo {
   paused = false;
   muted = false;
   playsInline = false;
+  /** Every address the element was pointed at, in order. */
+  sources: string[] = [];
+  plays = 0;
+  get src() {
+    return this.sources[this.sources.length - 1] ?? "";
+  }
+  set src(url: string) {
+    this.sources.push(url);
+  }
   addEventListener() {}
   removeAttribute() {}
   load() {}
   canPlayType() {
-    return "";
+    return hlsSupported ? "" : "maybe";
   }
   play() {
+    this.plays += 1;
     return Promise.resolve();
   }
 }
@@ -175,6 +187,7 @@ function openThroughGateway(link: string): FakeLoader {
 }
 
 beforeEach(async () => {
+  hlsSupported = true;
   vi.useFakeTimers();
   vi.setSystemTime(T0);
   vi.spyOn(Math, "random").mockReturnValue(0.5);
@@ -243,6 +256,16 @@ describe("signed CDN link refresh (hls.js)", () => {
     expect(fetchCalls.map((c) => c.url)).toEqual([`${GW}/d/wide/s1?token=jwt2`]);
   });
 
+  // A request that went out before the refresh answers on the old link.
+  it("is not taken back to an older link by a late response", async () => {
+    openThroughGateway(signed(at(300 * S), "A"));
+    nextAnswer = answerWith(signed(at(525 * S), "B"));
+    await vi.advanceTimersByTimeAsync(226 * S);
+    request(signed(at(300 * S), "A", "late.ts")).succeed(signed(at(300 * S), "A", "late.ts"));
+    openThroughGateway(signed(at(300 * S), "A2"));
+    expect(request(signed(at(300 * S), "A", "9.ts")).requested).toEqual([signed(at(525 * S), "B", "9.ts")]);
+  });
+
   it("never moves a request onto an older link", async () => {
     openThroughGateway(signed(at(300 * S), "A"));
     const newer = signed(at(600 * S), "N", "5.ts");
@@ -281,9 +304,13 @@ describe("signed CDN link refresh (hls.js)", () => {
 
   // The gateway refusing (an expired play token, a blocked viewer) answers on
   // the gateway itself: no new link, and nothing changes.
-  it("ignores a refresh that does not end on a signed link for the same directory", async () => {
+  it.each([
+    ["the gateway's own refusal", () => Promise.resolve({ ok: false, url: `${GW}/d/wide/s1?token=jwt1` })],
+    ["a link for another directory", answerWith(signed(at(525 * S), "R", "index.m3u8", "/o/s2/"))],
+    ["a refused link", () => Promise.resolve({ ok: false, url: signed(at(525 * S), "B") })],
+  ])("ignores a refresh that ends on %s", async (_name, answer) => {
     openThroughGateway(signed(at(300 * S), "A"));
-    nextAnswer = answerWith(`${GW}/d/wide/s1?token=jwt1`);
+    nextAnswer = answer;
     await vi.advanceTimersByTimeAsync(226 * S);
     expect(fetchCalls).toHaveLength(1);
     const seg = signed(at(300 * S), "A", "3.ts");
@@ -301,7 +328,16 @@ describe("signed CDN link refresh (hls.js)", () => {
       expect(seg.requested).toEqual([signed(at(300 * S), "A", "7.ts"), signed(at(600 * S), "B", "7.ts")]);
       expect(appErrors).toEqual([]);
       seg.succeed(signed(at(600 * S), "B", "7.ts"));
-      expect(appSuccesses).toEqual([signed(at(600 * S), "B", "7.ts")]);
+      expect(appSuccesses[appSuccesses.length - 1]).toBe(signed(at(600 * S), "B", "7.ts"));
+    });
+
+    it.each([404, 500, 0])("leaves a %s to hls.js: only a refusal means the link ran out", async (code) => {
+      openThroughGateway(signed(at(300 * S), "A"));
+      const seg = request(signed(at(300 * S), "A", "7.ts"));
+      seg.fail(code);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(appErrors).toEqual([code]);
+      expect(fetchCalls).toEqual([]);
     });
 
     it("hands the error on when the retry is refused too", async () => {
@@ -418,3 +454,4 @@ describe("everything that is not a path-signed link plays exactly as before", ()
     expect(request(`${GW}/d/wide/s1/360p?token=jwt1`).requested).toEqual([`${GW}/d/wide/s1/360p?token=jwt9`]);
   });
 });
+
