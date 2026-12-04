@@ -40,6 +40,10 @@ describe("parseSignedLink", () => {
     ["no token_path", `${CDN}/bcdn_token=HS256-x&expires=1764936000/o/s1/index.m3u8`],
     ["no expires", `${CDN}/bcdn_token=HS256-x&token_path=%2Fo%2Fs1%2F/o/s1/index.m3u8`],
     ["not a URL", "not a url"],
+    // Not something the gateway minted; trusting it would freeze the directory on it.
+    ["expiry a year out", signed(at(365 * 86400 * S), "far")],
+    ["expiry in milliseconds", signed(T0 + 300 * S, "ms")],
+    ["fractional expiry", signed(at(300 * S) + 0.5, "frac")],
   ])("is null for anything else (%s)", (_name, url) => {
     expect(parseSignedLink(url)).toBeNull();
   });
@@ -62,11 +66,16 @@ describe("refreshDelayMs", () => {
     expect(refreshDelayMs(T0 + 100 * S, T0, 1)).toBe(25 * S);
   });
 
-  // A link that already looks expired (a client clock running ahead) must not
-  // turn into a refresh loop.
   it("never schedules sooner than 15 s", () => {
     expect(refreshDelayMs(T0 + 10 * S, T0, 0)).toBe(15 * S);
-    expect(refreshDelayMs(T0 - 600 * S, T0, 0.3)).toBe(15 * S);
+    expect(refreshDelayMs(T0 + 1, T0, 0)).toBe(15 * S);
+  });
+
+  // A link that already looks expired (a client clock running ahead) has no
+  // readable expiry: a steady minute, not a 15 s loop.
+  it("refreshes a link that looks expired once a minute", () => {
+    expect(refreshDelayMs(T0, T0, 0)).toBe(60 * S);
+    expect(refreshDelayMs(T0 - 600 * S, T0, 0.3)).toBe(60 * S);
   });
 });
 
@@ -198,7 +207,11 @@ beforeEach(async () => {
   nextAnswer = () => new Promise(() => {});
   vi.stubGlobal("fetch", (url: string, init?: { signal?: AbortSignal }) => {
     fetchCalls.push({ url, signal: init?.signal });
-    return nextAnswer().then((r) => ({ ...r, body: { cancel: () => Promise.resolve() } }));
+    // Like fetch: an abort rejects the pending request.
+    const aborted = new Promise<never>((_, reject) =>
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))),
+    );
+    return Promise.race([nextAnswer(), aborted]).then((r) => ({ ...r, body: { cancel: () => Promise.resolve() } }));
   });
   sig = new SignalingClient(GW, "jwt1");
   transport = new HlsViewTransport(sig, "/d/wide/s1");
@@ -264,6 +277,42 @@ describe("signed CDN link refresh (hls.js)", () => {
     request(signed(at(300 * S), "A", "late.ts")).succeed(signed(at(300 * S), "A", "late.ts"));
     openThroughGateway(signed(at(300 * S), "A2"));
     expect(request(signed(at(300 * S), "A", "9.ts")).requested).toEqual([signed(at(525 * S), "B", "9.ts")]);
+  });
+
+  it("keeps a link's own characters literal when moving a request onto it", async () => {
+    openThroughGateway(signed(at(300 * S), "A"));
+    nextAnswer = answerWith(signed(at(525 * S), "x$&y$'z"));
+    await vi.advanceTimersByTimeAsync(226 * S);
+    expect(request(signed(at(300 * S), "A", "4.ts?x=1")).requested).toEqual([signed(at(525 * S), "x$&y$'z", "4.ts?x=1")]);
+  });
+
+  // The refresh carries the play token: it must only ever go back to the gateway.
+  it("only tracks a directory the gateway itself redirected into", async () => {
+    request("https://elsewhere.example/d/wide/s1?token=jwt1").succeed(signed(at(300 * S), "A"));
+    await vi.advanceTimersByTimeAsync(3600 * S);
+    expect(fetchCalls).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("tracks at most 8 directories", async () => {
+    for (let i = 0; i < 9; i += 1) openThroughGateway(signed(at(300 * S), "A", "index.m3u8", `/o/s${i}/`));
+    nextAnswer = () => new Promise(() => {});
+    await vi.advanceTimersByTimeAsync(226 * S);
+    expect(fetchCalls).toHaveLength(8);
+  });
+
+  // A ladder rung's playlist reloads through the gateway: each reload brings a newer link.
+  it("takes a newer link from any later redirect into the same directory", async () => {
+    openThroughGateway(signed(at(300 * S), "A"));
+    await vi.advanceTimersByTimeAsync(10 * S);
+    openThroughGateway(signed(at(310 * S), "A2"));
+    expect(request(signed(at(300 * S), "A", "8.ts")).requested).toEqual([signed(at(310 * S), "A2", "8.ts")]);
+    // And the refresh is timed from that newer link.
+    nextAnswer = answerWith(signed(at(600 * S), "B"));
+    await vi.advanceTimersByTimeAsync(224 * S);
+    expect(fetchCalls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2 * S);
+    expect(fetchCalls).toHaveLength(1);
   });
 
   it("never moves a request onto an older link", async () => {
@@ -349,6 +398,19 @@ describe("signed CDN link refresh (hls.js)", () => {
       seg.fail(403);
       expect(appErrors).toEqual([403]);
       expect(fetchCalls).toHaveLength(1);
+    });
+
+    // A gateway that never answers must not leave the request hanging forever:
+    // hls.js has no timer of its own running while the retry waits.
+    it("hands the error on when the refresh does not answer within 10 s", async () => {
+      openThroughGateway(signed(at(300 * S), "A"));
+      const seg = request(signed(at(300 * S), "A", "7.ts"));
+      seg.fail(403);
+      await vi.advanceTimersByTimeAsync(9 * S);
+      expect(appErrors).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1 * S);
+      expect(fetchCalls[0]!.signal?.aborted).toBe(true);
+      expect(appErrors).toEqual([403]);
     });
 
     it("hands the error on when no fresh link can be had", async () => {
@@ -489,10 +551,10 @@ describe("native playback on a path-signed link", () => {
     await vi.advanceTimersByTimeAsync(1 * S + 1);
     expect(el.sources).toEqual([`${GW}/d/wide/s1?token=jwt1`, `${GW}/d/wide/s1?token=jwt2`]);
     expect(el.plays).toBe(2);
-    // And again for the next link.
-    expect(fetchCalls).toHaveLength(2);
+    // And again for the next link, each as long as the first: no second look.
     await vi.advanceTimersByTimeAsync(225 * S);
     expect(el.sources).toHaveLength(3);
+    expect(fetchCalls).toHaveLength(1);
   });
 
   it.each([
@@ -504,6 +566,36 @@ describe("native playback on a path-signed link", () => {
     await vi.advanceTimersByTimeAsync(3600 * S);
     expect(el.sources).toHaveLength(1);
     expect(fetchCalls).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("leaves a paused viewer alone, and re-opens once they play again", async () => {
+    nextAnswer = answerWith(signed(at(300 * S), "A"));
+    await startNative();
+    el.paused = true;
+    await vi.advanceTimersByTimeAsync(226 * S);
+    expect(el.sources).toHaveLength(1);
+    el.paused = false;
+    await vi.advanceTimersByTimeAsync(225 * S);
+    expect(el.sources).toHaveLength(2);
+  });
+
+  it("looks again twice when the look fails, then gives up", async () => {
+    nextAnswer = () => Promise.reject(new TypeError("Failed to fetch"));
+    await startNative();
+    await vi.advanceTimersByTimeAsync(3600 * S);
+    expect(fetchCalls).toHaveLength(3);
+    expect(el.sources).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  // A client clock running ahead makes the link look expired: its life cannot
+  // be read, and re-opening every minute would be worse than the watchdog.
+  it("does nothing for a link that already looks expired", async () => {
+    nextAnswer = answerWith(signed(at(-10 * S), "A"));
+    await startNative();
+    await vi.advanceTimersByTimeAsync(3600 * S);
+    expect(el.sources).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
   });
 

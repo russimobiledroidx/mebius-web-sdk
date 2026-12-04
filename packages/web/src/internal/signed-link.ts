@@ -25,6 +25,17 @@ const REFRESH_LEAD_MS = 60_000;
 const REFRESH_JITTER_MS = 30_000;
 /** At most one refresh per directory this often, however many requests are refused. */
 const MIN_REFRESH_GAP_MS = 15_000;
+/**
+ * For a link that already looks expired on arrival: the client clock runs
+ * ahead and its expiry cannot be read, so refresh on a steady beat instead.
+ */
+const SKEWED_REFRESH_MS = 60_000;
+/** A link claiming a longer life than this is not one the gateway minted. */
+const MAX_LINK_LIFE_MS = 24 * 3600_000;
+/** A refresh (or look at a redirect) that has not answered by now has failed. */
+export const LOOKUP_TIMEOUT_MS = 10_000;
+/** Directories tracked at once; a ladder has a handful. */
+const MAX_DIRECTORIES = 8;
 
 export interface SignedLink {
   /** `https://host` */
@@ -49,7 +60,8 @@ export function parseSignedLink(url: string): SignedLink | null {
   const params = new URLSearchParams(segment);
   const dir = params.get("token_path");
   const expires = Number(params.get("expires"));
-  if (!dir || !Number.isFinite(expires) || expires <= 0) return null;
+  if (!dir || !Number.isInteger(expires) || expires <= 0) return null;
+  if (expires * 1000 - Date.now() > MAX_LINK_LIFE_MS) return null;
   return { origin: parsed.origin, segment, dir, expiresMs: expires * 1000 };
 }
 
@@ -57,11 +69,12 @@ export function parseSignedLink(url: string): SignedLink | null {
  * When to refresh a link expiring at `expiresMs`: REFRESH_LEAD_MS ahead plus
  * up to REFRESH_JITTER_MS (`random` in [0, 1]), both capped to a share of the
  * time left so a short link is refreshed while still valid, and never sooner
- * than MIN_REFRESH_GAP_MS, so a link that already looks expired (a client clock
- * running ahead) cannot become a refresh loop.
+ * than MIN_REFRESH_GAP_MS. A link that already looks expired (a client clock
+ * running ahead) is refreshed every SKEWED_REFRESH_MS rather than in a loop.
  */
 export function refreshDelayMs(expiresMs: number, nowMs: number, random: number): number {
   const left = expiresMs - nowMs;
+  if (left <= 0) return SKEWED_REFRESH_MS;
   const lead = Math.min(REFRESH_LEAD_MS, left / 2);
   const jitter = random * Math.min(REFRESH_JITTER_MS, left / 4);
   return Math.max(left - lead - jitter, MIN_REFRESH_GAP_MS);
@@ -81,12 +94,50 @@ interface Directory {
 
 const keyOf = (link: SignedLink) => link.origin + link.dir;
 
+/** `scheme://host[:port]` of `url`, or "" when it does not parse. */
+export function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * fetch() that gives up after LOOKUP_TIMEOUT_MS or when `signal` aborts. Its
+ * redirects are followed: a cross-origin redirect hides its Location, but the
+ * response says which URL it ended on.
+ */
+export async function lookUp(url: string, signal: AbortSignal): Promise<Response> {
+  const ctl = new AbortController();
+  const cancel = () => ctl.abort();
+  if (signal.aborted) cancel();
+  signal.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(cancel, LOOKUP_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { cache: "no-store", signal: ctl.signal });
+    // Only where it ended matters; the body (a short playlist) is not read.
+    void res.body?.cancel().catch(() => {});
+    return res;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 export class SignedLinks {
   private readonly dirs = new Map<string, Directory>();
   private readonly abort = new AbortController();
 
-  /** `restamp` puts the session's current play token on a gateway address. */
-  constructor(private readonly restamp: (gatewayUrl: string) => string) {}
+  /**
+   * Only a redirect from `gatewayOrigin` starts tracking a directory, so a
+   * refresh (which carries the play token) only ever goes back to the gateway.
+   * `restamp` puts the session's current play token on a gateway address.
+   */
+  constructor(
+    private readonly gatewayOrigin: string,
+    private readonly restamp: (gatewayUrl: string) => string,
+  ) {}
 
   /** `url` on the newest link known for its directory; any other URL unchanged. */
   rewrite(url: string): string {
@@ -96,8 +147,10 @@ export class SignedLinks {
     dir.used = true;
     if (!dir.timer) this.schedule(dir);
     if (dir.link.expiresMs <= link.expiresMs) return url;
-    // The segment is the URL's first path segment; replace exactly that one.
-    return url.replace(`${link.origin}/${link.segment}/`, `${dir.link.origin}/${dir.link.segment}/`);
+    // Same origin (the directory key): only the signed first path segment changes.
+    const next = new URL(url);
+    next.pathname = `/${dir.link.segment}${next.pathname.slice(link.segment.length + 1)}`;
+    return next.toString();
   }
 
   /**
@@ -111,8 +164,8 @@ export class SignedLinks {
     const dir = this.dirs.get(key);
     if (dir) {
       this.adopt(dir, link);
-    } else if (!parseSignedLink(requestUrl)) {
-      // First redirect into this directory: refreshes ask the same address again.
+    } else if (this.dirs.size < MAX_DIRECTORIES && originOf(requestUrl) === this.gatewayOrigin) {
+      // First redirect from the gateway into this directory: refreshes ask the same address again.
       const fresh: Directory = { link, source: requestUrl, used: true, timer: null, inflight: null, lastRefreshAt: 0 };
       this.dirs.set(key, fresh);
       this.schedule(fresh);
@@ -190,15 +243,11 @@ export class SignedLinks {
   private async fetchLink(dir: Directory): Promise<boolean> {
     const key = keyOf(dir.link);
     try {
-      // Followed, not read: a cross-origin redirect hides its Location, but the
-      // response says which URL it ended on. The body (a short playlist) is not
-      // needed.
-      const res = await fetch(this.restamp(dir.source), { cache: "no-store", signal: this.abort.signal });
-      void res.body?.cancel().catch(() => {});
+      const res = await lookUp(this.restamp(dir.source), this.abort.signal);
       const link = res.ok ? parseSignedLink(res.url) : null;
       return !!link && keyOf(link) === key && this.adopt(dir, link);
     } catch {
-      // Network failure or stop(): no new link. The caller decides what next.
+      // Network failure, timeout or stop(): no new link. The caller decides what next.
       return false;
     }
   }
