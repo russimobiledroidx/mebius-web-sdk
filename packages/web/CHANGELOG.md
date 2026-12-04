@@ -1,5 +1,11 @@
 # @mebius-io/web
 
+## 0.11.2
+
+### Patch Changes
+
+- No origin fallback for a CDN-only delivery list. When the gateway's `deliveries` has no `local` entry (a CDN-only tenant, e.g. `[wide]` served by Bunny), the player no longer appends the origin playlist: the origin refuses that tenant's token, so the fallback only cost a failed request and taught the route memory to prefer it for 10 minutes. With no origin to fall to, an unanswered CDN route keeps its full 8 s first-frame budget (no 2 s cut, nothing remembered as unreachable), and if `play()`'s first walk fails the player retries the CDN itself with the recovery backoff (1, 2, 4, 8, 16 s) under `buffering`, rejecting `play()` once only after that budget is spent; `stop()` cuts the wait short and `play()` resolves. A list that has `local`, and a player created without `deliveries`, behave exactly as in 0.11.1.
+
 ## 0.11.1
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @mebius-io/react
 
+## 0.11.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @mebius-io/web@0.11.2
+
 ## 0.11.1
 
 ### Patch Changes

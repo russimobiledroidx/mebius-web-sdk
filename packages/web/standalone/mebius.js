@@ -43818,33 +43818,35 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
   }
   function createViewCandidates(mode, signaling, deliveries = [], targetLatencyMs, prefs = defaultQualityPrefs()) {
     const fromGateway = (kinds) => deliveries.filter((d) => kinds.includes(d.kind)).map((d) => transportFor(d, signaling, targetLatencyMs, prefs)).filter((t) => t !== null);
-    const originFallback = onRoute(
-      new HlsViewTransport(
-        signaling,
-        void 0,
-        targetLatencyMs === void 0 ? void 0 : targetLatencyMs / 1e3
-      ),
-      KIND_LOCAL
-    );
+    const originFallback = deliveries.length === 0 || deliveries.some((d) => d.kind === KIND_LOCAL) ? [
+      onRoute(
+        new HlsViewTransport(
+          signaling,
+          void 0,
+          targetLatencyMs === void 0 ? void 0 : targetLatencyMs / 1e3
+        ),
+        KIND_LOCAL
+      )
+    ] : [];
     const allKinds = [KIND_FAST, KIND_WIDE, KIND_LOCAL];
     switch (mode) {
       case "low-latency":
         return [
           onRoute(new WhepViewTransport(signaling, targetLatencyMs != null ? targetLatencyMs : DEFAULT_REALTIME_TARGET_MS), "realtime"),
           ...fromGateway(allKinds),
-          originFallback
+          ...originFallback
         ];
       case "balanced":
-        return [...fromGateway(allKinds), originFallback];
+        return [...fromGateway(allKinds), ...originFallback];
       case "scale":
-        return [...fromGateway([KIND_WIDE, KIND_LOCAL]), originFallback];
+        return [...fromGateway([KIND_WIDE, KIND_LOCAL]), ...originFallback];
       case "auto":
-        return [...fromGateway(allKinds), originFallback];
+        return [...fromGateway(allKinds), ...originFallback];
     }
   }
 
   // src/internal/telemetry.ts
-  var SDK_VERSION = true ? `web/${"0.11.1"}` : "web/dev";
+  var SDK_VERSION = true ? `web/${"0.11.2"}` : "web/dev";
   var FLUSH_INTERVAL_MS = 15e3;
   var MAX_BATCH = 64;
   function describeDevice() {
@@ -44382,13 +44384,59 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
         { signal: this.elementListeners.signal }
       );
       this.streamId = streamId;
-      const failure = await this.openRoute(streamId, video, session);
+      let failure = await this.openRoute(streamId, video, session);
+      if (failure !== null && this.cdnOnly) failure = await this.retryCdn(streamId, video, session);
       if (failure === null) return;
       (_a = this.elementListeners) == null ? void 0 : _a.abort();
       this.elementListeners = null;
       if (ELEMENT_OWNER.get(video) === this) ELEMENT_OWNER.delete(video);
       this.video = null;
       throw failure;
+    }
+    /**
+     * True when every route goes through the CDN: the gateway's list left out
+     * `local`, so there is no origin to fall to. Read from the candidates, not
+     * the options, because they are what is actually walked.
+     */
+    get cdnOnly() {
+      return this.candidates.length > 0 && this.candidates.every((c) => !!c.route && CDN_ROUTES.includes(c.route));
+    }
+    /**
+     * play()'s first walk failed on a CDN-only list. Walk again with the recovery
+     * backoff, under `buffering`, and fail only once that budget is spent — the
+     * same patience a route lost mid-stream gets from {@link recover}.
+     */
+    async retryCdn(streamId, video, session) {
+      this.recovering = true;
+      this.freeze.beginStall();
+      this.stalled = true;
+      this.emit("buffering", void 0);
+      try {
+        let failure = null;
+        for (let attempt = 0; attempt < MAX_RECOVERY_ATTEMPTS; attempt += 1) {
+          const wake = new AbortController();
+          this.openAbort = wake;
+          await new Promise((r) => {
+            const t = setTimeout(r, Math.min(RECOVERY_BASE_MS * 2 ** attempt, RECOVERY_MAX_MS));
+            wake.signal.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(t);
+                r();
+              },
+              { once: true }
+            );
+          });
+          if (this.session !== session) return null;
+          failure = await this.openRoute(streamId, video, session);
+          if (failure === null) return null;
+        }
+        this.stalled = false;
+        this.freeze.reset();
+        return failure;
+      } finally {
+        if (this.session === session) this.recovering = false;
+      }
     }
     /**
      * Try every candidate route in order and keep the first one that delivers.
@@ -44416,7 +44464,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
           resetVideoElement(video);
           this.attach(candidate);
           this.opening = candidate;
-          const outcome = await firstFrame(candidate, streamId, video, abort.signal);
+          const outcome = await firstFrame(candidate, streamId, video, abort.signal, !this.cdnOnly);
           if (outcome === "frame" && this.session === session) {
             if (candidate.route) forgetUnreachable(this.gatewayHost, candidate.route);
             this.opening = null;
@@ -44776,10 +44824,10 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       this.statsTimer = null;
     }
   };
-  function firstFrame(route, streamId, video, signal) {
+  function firstFrame(route, streamId, video, signal, cutUnanswered) {
     if (signal.aborted) return Promise.resolve("aborted");
     const budgetMs = route.route === "local" ? LOCAL_FIRST_FRAME_TIMEOUT_MS : FIRST_FRAME_TIMEOUT_MS;
-    const cdn = !!route.route && CDN_ROUTES.includes(route.route) && !!route.unansweredMs;
+    const cdn = cutUnanswered && !!route.route && CDN_ROUTES.includes(route.route) && !!route.unansweredMs;
     return new Promise((resolve, reject) => {
       let started = false;
       const finish = (settle) => {
