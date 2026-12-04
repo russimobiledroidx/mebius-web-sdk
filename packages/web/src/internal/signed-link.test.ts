@@ -464,9 +464,9 @@ describe("everything that is not a path-signed link plays exactly as before", ()
 describe("native playback on a path-signed link", () => {
   let native: HlsViewTransport;
   let el: FakeVideo;
-  const startNative = async (deliveryPath: string | undefined = "/d/wide/s1") => {
+  const startNative = async (origin = false) => {
     hlsSupported = false;
-    native = new HlsViewTransport(sig, deliveryPath);
+    native = new HlsViewTransport(sig, origin ? undefined : "/d/wide/s1");
     el = new FakeVideo();
     await native.start("s1", el as unknown as HTMLVideoElement);
     await vi.advanceTimersByTimeAsync(0);
@@ -508,7 +508,7 @@ describe("native playback on a path-signed link", () => {
   });
 
   it("asks nothing extra for the origin playlist", async () => {
-    await startNative(undefined);
+    await startNative(true);
     await vi.advanceTimersByTimeAsync(3600 * S);
     expect(fetchCalls).toEqual([]);
     expect(el.sources).toHaveLength(1);

@@ -19,7 +19,7 @@ import {
   type ViewTransport,
 } from "./transport.js";
 import { playWithAutoplayFallback } from "./autoplay.js";
-import { SignedLinks } from "./signed-link.js";
+import { SignedLinks, parseSignedLink, refreshDelayMs } from "./signed-link.js";
 
 // Loaded on demand so it never weighs down low-latency-only apps.
 type HlsModule = typeof import("hls.js");
@@ -165,6 +165,8 @@ export class HlsViewTransport implements ViewTransport {
   private answered = false;
   /** This attempt's path-signed CDN links (hls.js only); see SignedLinks. */
   private links: SignedLinks | null = null;
+  /** Native only: the pending re-open ahead of a signed link's expiry; see keepNativeLinkFresh(). */
+  private nativeReopen: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * deliveryPath, when given, is a gateway-relative path from the gateway's own
@@ -292,7 +294,8 @@ export class HlsViewTransport implements ViewTransport {
       // Native playback takes the URL once and re-fetches the playlist itself,
       // with no hook to re-stamp it — so a token refresh cannot reach this path.
       // A session here lives as long as its token, which is why the gateway-side
-      // credential lifetime still matters for browsers that land on it.
+      // credential lifetime still matters for browsers that land on it. A short
+      // path-signed CDN link is handled by keepNativeLinkFresh() below.
       if (this.renditions.length > 0) {
         // A pinned rung the vendor never produced fails to load; drop the pin,
         // not the route, and go back to the master.
@@ -308,6 +311,7 @@ export class HlsViewTransport implements ViewTransport {
       }
       video.src = this.nativeUrl();
       this.mutedByPolicy = (await playWithAutoplayFallback(video)).mutedByPolicy;
+      if (this.deliveryPath) void this.keepNativeLinkFresh(video, signal);
       return;
     }
 
@@ -465,6 +469,11 @@ export class HlsViewTransport implements ViewTransport {
     return rung ? this.signaling.deliveryUrl(rung.path) : this.masterUrl();
   }
 
+  /** nativeUrl() with the play token the session holds now (the address was built at start()). */
+  private currentNativeUrl(): string {
+    return withCurrentToken(this.nativeUrl(), this.signaling.accessToken());
+  }
+
   /** Native only: point the element at the playlist the selection now calls for. */
   private async reopenNative(): Promise<void> {
     const video = this.video;
@@ -481,6 +490,45 @@ export class HlsViewTransport implements ViewTransport {
     this.announce();
   }
 
+  /**
+   * Native only. The element cannot have its requests rewritten, and WebKit
+   * keeps re-requesting the link a redirect ended on: past a path-signed link's
+   * `expires` the playlist answers 403 and the picture freezes, with no error
+   * event, until the stall watchdog reconnects. So one look at where the
+   * gateway sends this address (one extra request); a path-signed link gets
+   * the element pointed at the gateway again, with the current play token,
+   * shortly before it expires. That costs a short rebuffer back at the live
+   * edge instead of a freeze. Anything else gets nothing more.
+   */
+  private async keepNativeLinkFresh(video: HTMLVideoElement, signal: AbortSignal): Promise<void> {
+    let expiresMs: number;
+    try {
+      const res = await fetch(this.currentNativeUrl(), { cache: "no-store", signal });
+      void res.body?.cancel().catch(() => {});
+      const link = res.ok ? parseSignedLink(res.url) : null;
+      if (!link) return;
+      expiresMs = link.expiresMs;
+    } catch {
+      // Stopped, or the look failed: playback is untouched, and a link that
+      // does run out is left to the stall watchdog as before.
+      return;
+    }
+    if (signal.aborted) return;
+    this.nativeReopen = setTimeout(() => {
+      this.nativeReopen = null;
+      if (signal.aborted) return;
+      video.src = this.currentNativeUrl();
+      playWithAutoplayFallback(video).then(
+        (outcome) => {
+          this.mutedByPolicy = outcome.mutedByPolicy;
+        },
+        // Left to the player's stall watchdog, as on every other route.
+        () => {},
+      );
+      void this.keepNativeLinkFresh(video, signal);
+    }, refreshDelayMs(expiresMs, Date.now(), Math.random()));
+  }
+
   /** Native playback reports nothing before the picture; it never counts as unanswered. */
   unansweredMs(): number {
     return this.answered || !this.requestedAt ? 0 : Date.now() - this.requestedAt;
@@ -494,6 +542,8 @@ export class HlsViewTransport implements ViewTransport {
     this.listeners = null;
     this.links?.stop();
     this.links = null;
+    if (this.nativeReopen) clearTimeout(this.nativeReopen);
+    this.nativeReopen = null;
     this.hls?.destroy();
     this.hls = null;
     this.url = null;
