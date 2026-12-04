@@ -343,7 +343,9 @@ describe("a CDN-only list (no `local`: nothing to fall back to)", () => {
     const wide = flakyWide();
     const p = playerWith([wide]);
     let buffering = 0;
+    let playing = 0;
     p.on("buffering", () => (buffering += 1));
+    p.on("playing", () => (playing += 1));
     let result = "pending";
     void p.play("s1", videoEl()).then(
       () => (result = "played"),
@@ -362,6 +364,7 @@ describe("a CDN-only list (no `local`: nothing to fall back to)", () => {
     expect(p.route).toBe("wide");
     expect(wide.starts).toBe(3);
     expect(buffering).toBe(1);
+    expect(playing).toBe(1); // closes the buffering the app was shown
   });
 
   it("gives up after the recovery budget with one rejected play(), not a loop", async () => {

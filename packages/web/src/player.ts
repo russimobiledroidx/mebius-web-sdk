@@ -271,8 +271,7 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
     // play()'s guard: an app that calls play() on `buffering` must not open a
     // second walk into the same element.
     this.recovering = true;
-    this.freeze.beginStall();
-    this.stalled = true;
+    // A join wait, not a freeze: no stall clock. openRoute's `playing` closes it.
     this.emit("buffering", undefined);
     try {
       let failure: unknown | null = null;
@@ -295,8 +294,6 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
         failure = await this.openRoute(streamId, video, session);
         if (failure === null) return null;
       }
-      this.stalled = false;
-      this.freeze.reset();
       return failure;
     } finally {
       if (this.session === session) this.recovering = false;

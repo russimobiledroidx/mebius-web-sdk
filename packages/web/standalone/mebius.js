@@ -44408,8 +44408,6 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
      */
     async retryCdn(streamId, video, session) {
       this.recovering = true;
-      this.freeze.beginStall();
-      this.stalled = true;
       this.emit("buffering", void 0);
       try {
         let failure = null;
@@ -44431,8 +44429,6 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
           failure = await this.openRoute(streamId, video, session);
           if (failure === null) return null;
         }
-        this.stalled = false;
-        this.freeze.reset();
         return failure;
       } finally {
         if (this.session === session) this.recovering = false;
