@@ -455,3 +455,71 @@ describe("everything that is not a path-signed link plays exactly as before", ()
   });
 });
 
+/**
+ * Native playback (no Media Source) cannot rewrite its requests, and WebKit keeps
+ * re-requesting the link the redirect ended on: past `expires` the playlist
+ * answers 403 and the picture freezes with no error event. The least bad thing
+ * is to point the element at the gateway again shortly before that.
+ */
+describe("native playback on a path-signed link", () => {
+  let native: HlsViewTransport;
+  let el: FakeVideo;
+  const startNative = async (deliveryPath: string | undefined = "/d/wide/s1") => {
+    hlsSupported = false;
+    native = new HlsViewTransport(sig, deliveryPath);
+    el = new FakeVideo();
+    await native.start("s1", el as unknown as HTMLVideoElement);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  afterEach(async () => {
+    await native.stop();
+  });
+
+  it("re-opens the gateway address with the current play token shortly before the link expires", async () => {
+    nextAnswer = answerWith(signed(at(300 * S), "A"));
+    await startNative();
+    expect(el.sources).toEqual([`${GW}/d/wide/s1?token=jwt1`]);
+    // One look at where the gateway sends it, and nothing more until it is due.
+    expect(fetchCalls.map((c) => c.url)).toEqual([`${GW}/d/wide/s1?token=jwt1`]);
+
+    sig.setToken("jwt2");
+    nextAnswer = answerWith(signed(at(525 * S), "B"));
+    await vi.advanceTimersByTimeAsync(224 * S);
+    expect(el.sources).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1 * S + 1);
+    expect(el.sources).toEqual([`${GW}/d/wide/s1?token=jwt1`, `${GW}/d/wide/s1?token=jwt2`]);
+    expect(el.plays).toBe(2);
+    // And again for the next link.
+    expect(fetchCalls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(225 * S);
+    expect(el.sources).toHaveLength(3);
+  });
+
+  it.each([
+    ["a CDNetworks link", "https://pull.cdn.example/app/s1.m3u8?wsSecret=abc&wsTime=1764936000"],
+    ["the gateway itself (no redirect)", `${GW}/d/wide/s1?token=jwt1`],
+  ])("leaves the element alone when the address ends on %s", async (_name, finalUrl) => {
+    nextAnswer = answerWith(finalUrl);
+    await startNative();
+    await vi.advanceTimersByTimeAsync(3600 * S);
+    expect(el.sources).toHaveLength(1);
+    expect(fetchCalls).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("asks nothing extra for the origin playlist", async () => {
+    await startNative(undefined);
+    await vi.advanceTimersByTimeAsync(3600 * S);
+    expect(fetchCalls).toEqual([]);
+    expect(el.sources).toHaveLength(1);
+  });
+
+  it("stop() cancels the pending re-open", async () => {
+    nextAnswer = answerWith(signed(at(300 * S), "A"));
+    await startNative();
+    await native.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(3600 * S);
+    expect(el.sources).toHaveLength(1);
+  });
+});
