@@ -170,6 +170,15 @@ describe("withCurrentToken", () => {
     expect(withCurrentToken(edge, "new")).toBe(edge);
   });
 
+  // Bunny signs the PATH: `bcdn_token=` and `&token_path=` must not read as our `token=`,
+  // or every playlist reload and segment would carry our JWT instead of its signature.
+  it("leaves a Bunny path token, and the segments under it, untouched", () => {
+    const dir = "/bcdn_token=HS256-abc_-x&expires=1764900000&token_path=%2Fo%2Fs_1%2F/o/s_1/";
+    for (const url of [`https://ss.b-cdn.net${dir}index.m3u8`, `https://ss.b-cdn.net${dir}1764900000.ts`]) {
+      expect(withCurrentToken(url, "jwt")).toBe(url);
+    }
+  });
+
   it("escapes the token it writes", () => {
     expect(withCurrentToken("https://g.example/x?token=a", "a b&c")).toBe(
       "https://g.example/x?token=a%20b%26c",

@@ -241,14 +241,21 @@ export function createViewCandidates(
   // Every mode ends with the origin playlist, reachable with no delivery list at
   // all. Without this, a caller that never passes `deliveries` (every 0.x
   // integration today) would get an empty candidate list and fail to play.
-  const originFallback = onRoute(
-    new HlsViewTransport(
-      signaling,
-      undefined,
-      targetLatencyMs === undefined ? undefined : targetLatencyMs / 1000,
-    ),
-    KIND_LOCAL,
-  );
+  // A list that leaves `local` out is a CDN-only tenant whose token the origin
+  // refuses: it gets no origin, so a slow CDN is retried rather than abandoned.
+  const originFallback =
+    deliveries.length === 0 || deliveries.some((d) => d.kind === KIND_LOCAL)
+      ? [
+          onRoute(
+            new HlsViewTransport(
+              signaling,
+              undefined,
+              targetLatencyMs === undefined ? undefined : targetLatencyMs / 1000,
+            ),
+            KIND_LOCAL,
+          ),
+        ]
+      : [];
   const allKinds = [KIND_FAST, KIND_WIDE, KIND_LOCAL];
 
   switch (mode) {
@@ -257,16 +264,16 @@ export function createViewCandidates(
       return [
         onRoute(new WhepViewTransport(signaling, targetLatencyMs ?? DEFAULT_REALTIME_TARGET_MS), "realtime"),
         ...fromGateway(allKinds),
-        originFallback,
+        ...originFallback,
       ];
     case "balanced":
-      return [...fromGateway(allKinds), originFallback];
+      return [...fromGateway(allKinds), ...originFallback];
     case "scale":
-      return [...fromGateway([KIND_WIDE, KIND_LOCAL]), originFallback];
+      return [...fromGateway([KIND_WIDE, KIND_LOCAL]), ...originFallback];
     case "auto":
       // Take the gateway ordering verbatim: it knows which paths are actually
       // serving and what each one costs to serve.
-      return [...fromGateway(allKinds), originFallback];
+      return [...fromGateway(allKinds), ...originFallback];
   }
 }
 

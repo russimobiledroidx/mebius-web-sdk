@@ -77,15 +77,54 @@ describe("candidate ordering", () => {
     const c = createViewCandidates("auto", sig(), [
       { kind: "fast", path: "/d/fast/s1" },
       { kind: "wide", path: "/d/wide/s1" },
+      { kind: "local", path: "/live/s1/index.m3u8" },
     ]);
-    // 2 from the gateway + the origin playlist, which must always be last so a
+    // 3 from the gateway + the origin playlist, which must always be last so a
     // route that costs us nothing is tried before one that costs us bandwidth.
-    expect(c).toHaveLength(3);
+    expect(c).toHaveLength(4);
   });
 
   it("skips an unknown kind rather than guessing at it", () => {
-    const c = createViewCandidates("auto", sig(), [{ kind: "quantum", path: "/d/quantum/s1" }]);
-    expect(c).toHaveLength(1); // origin fallback only
+    const c = createViewCandidates("auto", sig(), [
+      { kind: "quantum", path: "/d/quantum/s1" },
+      { kind: "local", path: "/live/s1/index.m3u8" },
+    ]);
+    expect(c.map((t) => t.route)).toEqual(["local", "local"]); // gateway origin + origin fallback
+  });
+
+  // A CDN-only tenant (Bunny: `[wide]`) is never served from the origin: the
+  // engine refuses its token there. Appending the origin anyway only costs a
+  // failed request and teaches the route memory to prefer it for 10 minutes.
+  it("appends no origin fallback when the gateway's list has no `local`", () => {
+    for (const mode of ["auto", "balanced", "scale"] as const) {
+      expect(createViewCandidates(mode, sig(), [{ kind: "wide", path: "/d/wide/s1" }]).map((t) => t.route)).toEqual([
+        "wide",
+      ]);
+    }
+    expect(
+      createViewCandidates("low-latency", sig(), [
+        { kind: "fast", path: "/d/fast/s1" },
+        { kind: "wide", path: "/d/wide/s1" },
+      ]).map((t) => t.route),
+    ).toEqual(["realtime", "fast", "wide"]);
+  });
+
+  it("keeps the origin fallback, unchanged, for every list that has `local`", () => {
+    const list = [
+      { kind: "fast", path: "/d/fast/s1" },
+      { kind: "wide", path: "/d/wide/s1" },
+      { kind: "local", path: "/live/s1/index.m3u8" },
+    ];
+    expect(createViewCandidates("auto", sig(), list).map((t) => t.route)).toEqual(["fast", "wide", "local", "local"]);
+    expect(createViewCandidates("balanced", sig(), list).map((t) => t.route)).toEqual(["fast", "wide", "local", "local"]);
+    expect(createViewCandidates("scale", sig(), list).map((t) => t.route)).toEqual(["wide", "local", "local"]);
+    expect(createViewCandidates("low-latency", sig(), list).map((t) => t.route)).toEqual([
+      "realtime",
+      "fast",
+      "wide",
+      "local",
+      "local",
+    ]);
   });
 
   it("never offers the buffered route when the platform has no Media Source", () => {
@@ -97,8 +136,9 @@ describe("candidate ordering", () => {
       const c = createViewCandidates("balanced", sig(), [
         { kind: "fast", path: "/d/fast/s1" },
         { kind: "wide", path: "/d/wide/s1" },
+        { kind: "local", path: "/live/s1/index.m3u8" },
       ]);
-      expect(c).toHaveLength(2); // wide + origin; fast dropped
+      expect(c.map((t) => t.route)).toEqual(["wide", "local", "local"]); // fast dropped
     } finally {
       if (original) globalThis.MediaSource = original;
     }
@@ -214,8 +254,9 @@ describe("active route", () => {
     const c = createViewCandidates("low-latency", sig(), [
       { kind: "fast", path: "/d/fast/s1" },
       { kind: "wide", path: "/d/wide/s1" },
+      { kind: "local", path: "/live/s1/index.m3u8" },
     ]);
-    expect(c.map((t) => t.route)).toEqual(["realtime", "fast", "wide", "local"]);
+    expect(c.map((t) => t.route)).toEqual(["realtime", "fast", "wide", "local", "local"]);
   });
 
   it("is exposed as player.route and announced before playing, for the route that delivered", async () => {

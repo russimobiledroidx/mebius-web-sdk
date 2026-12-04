@@ -236,7 +236,10 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
     );
 
     this.streamId = streamId;
-    const failure = await this.openRoute(streamId, video, session);
+    let failure = await this.openRoute(streamId, video, session);
+    // Nothing behind the CDN (a CDN-only tenant): failing here hands the app a
+    // dead CDN whose only cure it knows is a new play token. Retry it instead.
+    if (failure !== null && this.cdnOnly) failure = await this.retryCdn(streamId, video, session);
     if (failure === null) return;
 
     // Release the element before giving up. Holding ownership of an element we
@@ -248,6 +251,53 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
     if (ELEMENT_OWNER.get(video) === this) ELEMENT_OWNER.delete(video);
     this.video = null;
     throw failure;
+  }
+
+  /**
+   * True when every route goes through the CDN: the gateway's list left out
+   * `local`, so there is no origin to fall to. Read from the candidates, not
+   * the options, because they are what is actually walked.
+   */
+  private get cdnOnly(): boolean {
+    return this.candidates.length > 0 && this.candidates.every((c) => !!c.route && CDN_ROUTES.includes(c.route));
+  }
+
+  /**
+   * play()'s first walk failed on a CDN-only list. Walk again with the recovery
+   * backoff, under `buffering`, and fail only once that budget is spent — the
+   * same patience a route lost mid-stream gets from {@link recover}.
+   */
+  private async retryCdn(streamId: string, video: HTMLVideoElement, session: number): Promise<unknown | null> {
+    // play()'s guard: an app that calls play() on `buffering` must not open a
+    // second walk into the same element.
+    this.recovering = true;
+    // A join wait, not a freeze: no stall clock. openRoute's `playing` closes it.
+    this.emit("buffering", undefined);
+    try {
+      let failure: unknown | null = null;
+      for (let attempt = 0; attempt < MAX_RECOVERY_ATTEMPTS; attempt += 1) {
+        // stop() cuts the wait short (it aborts openAbort), so play() settles when it lands.
+        const wake = new AbortController();
+        this.openAbort = wake;
+        await new Promise<void>((r) => {
+          const t = setTimeout(r, Math.min(RECOVERY_BASE_MS * 2 ** attempt, RECOVERY_MAX_MS));
+          wake.signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(t);
+              r();
+            },
+            { once: true },
+          );
+        });
+        if (this.session !== session) return null;
+        failure = await this.openRoute(streamId, video, session);
+        if (failure === null) return null;
+      }
+      return failure;
+    } finally {
+      if (this.session === session) this.recovering = false;
+    }
   }
 
   /**
@@ -295,7 +345,9 @@ export class MebiusPlayer extends TypedEmitter<PlayerEventMap> {
         resetVideoElement(video);
         this.attach(candidate);
         this.opening = candidate;
-        const outcome = await firstFrame(candidate, streamId, video, abort.signal);
+        // No early cut without an origin: "unreachable" would only skip to nothing,
+        // and a viewer whose CDN answers in 2.5s would never get a picture.
+        const outcome = await firstFrame(candidate, streamId, video, abort.signal, !this.cdnOnly);
         if (outcome === "frame" && this.session === session) {
           if (candidate.route) forgetUnreachable(this.gatewayHost, candidate.route);
           this.opening = null;
@@ -772,10 +824,12 @@ function firstFrame(
   streamId: string,
   video: HTMLVideoElement,
   signal: AbortSignal,
+  /** Abandon an unanswered CDN route at NO_ANSWER_MS; only worth it with an origin to go to. */
+  cutUnanswered: boolean,
 ): Promise<FirstFrame> {
   if (signal.aborted) return Promise.resolve("aborted");
   const budgetMs = route.route === "local" ? LOCAL_FIRST_FRAME_TIMEOUT_MS : FIRST_FRAME_TIMEOUT_MS;
-  const cdn = !!route.route && CDN_ROUTES.includes(route.route) && !!route.unansweredMs;
+  const cdn = cutUnanswered && !!route.route && CDN_ROUTES.includes(route.route) && !!route.unansweredMs;
   return new Promise((resolve, reject) => {
     let started = false;
     const finish = (settle: () => void) => {
