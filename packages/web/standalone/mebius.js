@@ -43234,8 +43234,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
   function withCurrentToken(url, token) {
     return url.replace(TOKEN_PARAM, (_match, prefix) => prefix + encodeURIComponent(token));
   }
-  function tokenRestampingLoader(Hls2, currentToken, links) {
-    const Base = Hls2.DefaultConfig.loader;
+  function tokenRestampingLoader(Base, currentToken, links) {
     return class TokenRestampingLoader extends Base {
       constructor() {
         super(...arguments);
@@ -43421,7 +43420,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       this.links = links;
       const hls = new Hls2(__spreadProps(__spreadValues({
         maxLiveSyncPlaybackRate: 1.1,
-        loader: tokenRestampingLoader(Hls2, () => this.signaling.accessToken(), links)
+        loader: tokenRestampingLoader(Hls2.DefaultConfig.loader, () => this.signaling.accessToken(), links)
       }, this.targetS === void 0 ? {} : { liveSyncDuration: this.targetS }), {
         manifestLoadPolicy: {
           default: {

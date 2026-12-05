@@ -81,12 +81,11 @@ export function withCurrentToken(url: string, token: string): string {
  * refreshed and retried once, in place, before hls.js ever hears of it. URLs
  * that are neither pass through exactly as before.
  */
-function tokenRestampingLoader(
-  Hls: HlsModule["default"],
+export function tokenRestampingLoader(
+  Base: LoaderCtor,
   currentToken: () => string,
   links: SignedLinks,
 ): HlsConfigLoader {
-  const Base = Hls.DefaultConfig.loader as unknown as LoaderCtor;
   return class TokenRestampingLoader extends Base {
     /** hls.js aborted or destroyed this load: a retry waiting on a refresh must not run. */
     private cancelled = false;
@@ -135,7 +134,7 @@ function tokenRestampingLoader(
 }
 
 /** Structural shape of the media library's loader, kept local to this file. */
-type LoaderCtor = new (config: unknown) => {
+export type LoaderCtor = new (config: unknown) => {
   load(context: LoaderContext, config: unknown, callbacks: LoaderCallbacks<LoaderContext>): void;
   abort(): void;
   destroy(): void;
@@ -350,7 +349,7 @@ export class HlsViewTransport implements ViewTransport {
     this.links = links;
     const hls = new Hls({
       maxLiveSyncPlaybackRate: 1.1,
-      loader: tokenRestampingLoader(Hls, () => this.signaling.accessToken(), links),
+      loader: tokenRestampingLoader(Hls.DefaultConfig.loader as unknown as LoaderCtor, () => this.signaling.accessToken(), links),
       // Only when the app actually asked. Left alone, the library follows the
       // playlist's own HOLD-BACK, which the server measured from the segments it
       // is producing — a number guessed here would only override a real one.
