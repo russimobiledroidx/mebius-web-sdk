@@ -43057,21 +43057,224 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
     }
   };
 
+  // src/internal/signed-link.ts
+  var REFRESH_LEAD_MS = 6e4;
+  var REFRESH_JITTER_MS = 3e4;
+  var MIN_REFRESH_GAP_MS = 15e3;
+  var SKEWED_REFRESH_MS = 6e4;
+  var MAX_LINK_LIFE_MS = 24 * 36e5;
+  var LOOKUP_TIMEOUT_MS = 1e4;
+  var MAX_DIRECTORIES = 8;
+  function parseSignedLink(url) {
+    var _a;
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (e) {
+      return null;
+    }
+    const segment = (_a = /^\/(bcdn_token=[^/]*)\//.exec(parsed.pathname)) == null ? void 0 : _a[1];
+    if (!segment) return null;
+    const params = new URLSearchParams(segment);
+    const dir = params.get("token_path");
+    const expires = Number(params.get("expires"));
+    if (!dir || !Number.isInteger(expires) || expires <= 0) return null;
+    if (expires * 1e3 - Date.now() > MAX_LINK_LIFE_MS) return null;
+    return { origin: parsed.origin, segment, dir, expiresMs: expires * 1e3 };
+  }
+  function refreshDelayMs(expiresMs, nowMs, random) {
+    const left = expiresMs - nowMs;
+    if (left <= 0) return SKEWED_REFRESH_MS;
+    const lead = Math.min(REFRESH_LEAD_MS, left / 2);
+    const jitter = random * Math.min(REFRESH_JITTER_MS, left / 4);
+    return Math.max(left - lead - jitter, MIN_REFRESH_GAP_MS);
+  }
+  var keyOf = (link) => link.origin + link.dir;
+  function originOf(url) {
+    try {
+      return new URL(url).origin;
+    } catch (e) {
+      return "";
+    }
+  }
+  async function lookUp(url, signal) {
+    var _a;
+    const ctl = new AbortController();
+    const cancel = () => ctl.abort();
+    if (signal.aborted) cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(cancel, LOOKUP_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { cache: "no-store", signal: ctl.signal });
+      void ((_a = res.body) == null ? void 0 : _a.cancel().catch(() => {
+      }));
+      return res;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+  var SignedLinks = class {
+    /**
+     * Only a redirect from `gatewayOrigin` starts tracking a directory, so a
+     * refresh (which carries the play token) only ever goes back to the gateway.
+     * `restamp` puts the session's current play token on a gateway address.
+     */
+    constructor(gatewayOrigin, restamp) {
+      this.gatewayOrigin = gatewayOrigin;
+      this.restamp = restamp;
+      this.dirs = /* @__PURE__ */ new Map();
+      this.abort = new AbortController();
+    }
+    /** `url` on the newest link known for its directory; any other URL unchanged. */
+    rewrite(url) {
+      const link = parseSignedLink(url);
+      const dir = link && this.dirs.get(keyOf(link));
+      if (!link || !dir) return url;
+      dir.used = true;
+      if (!dir.timer) this.schedule(dir);
+      if (dir.link.expiresMs <= link.expiresMs) return url;
+      const next = new URL(url);
+      next.pathname = `/${dir.link.segment}${next.pathname.slice(link.segment.length + 1)}`;
+      return next.toString();
+    }
+    /**
+     * A response arrived. When the gateway redirected `requestUrl` to a signed
+     * link, that directory is now tracked, refreshable through `requestUrl`.
+     */
+    seen(requestUrl, responseUrl) {
+      const link = responseUrl ? parseSignedLink(responseUrl) : null;
+      if (!link || this.abort.signal.aborted) return;
+      const key2 = keyOf(link);
+      const dir = this.dirs.get(key2);
+      if (dir) {
+        this.adopt(dir, link);
+      } else if (this.dirs.size < MAX_DIRECTORIES && originOf(requestUrl) === this.gatewayOrigin) {
+        const fresh = { link, source: requestUrl, used: true, timer: null, inflight: null, lastRefreshAt: 0 };
+        this.dirs.set(key2, fresh);
+        this.schedule(fresh);
+      }
+    }
+    /** True when a 403 on `url` can be answered with a refresh. Synchronous on purpose. */
+    owns(url) {
+      const link = parseSignedLink(url);
+      return !!link && this.dirs.has(keyOf(link));
+    }
+    /**
+     * `url` was refused. Returns it on a newer link (refreshing first if none is
+     * known yet), or null when there is none to be had. Concurrent calls share
+     * one refresh; a directory is refreshed at most once per MIN_REFRESH_GAP_MS.
+     */
+    async renew(url) {
+      const link = parseSignedLink(url);
+      const dir = link && this.dirs.get(keyOf(link));
+      if (!link || !dir) return null;
+      if (dir.link.expiresMs <= link.expiresMs) await this.refresh(dir);
+      if (this.abort.signal.aborted || dir.link.expiresMs <= link.expiresMs) return null;
+      return this.rewrite(url);
+    }
+    /** Cancels every timer and any refresh in flight. Final. */
+    stop() {
+      this.abort.abort();
+      for (const dir of this.dirs.values()) if (dir.timer) clearTimeout(dir.timer);
+      this.dirs.clear();
+    }
+    adopt(dir, link) {
+      if (link.expiresMs <= dir.link.expiresMs) return false;
+      dir.link = link;
+      this.schedule(dir);
+      return true;
+    }
+    schedule(dir, delayMs = refreshDelayMs(dir.link.expiresMs, Date.now(), Math.random())) {
+      if (this.abort.signal.aborted) return;
+      if (dir.timer) clearTimeout(dir.timer);
+      dir.timer = setTimeout(() => {
+        dir.timer = null;
+        if (!dir.used) return;
+        dir.used = false;
+        const expiresMs = dir.link.expiresMs;
+        void this.refresh(dir).then((ok) => {
+          if (!ok && dir.link.expiresMs === expiresMs && Date.now() < expiresMs) {
+            dir.used = true;
+            this.schedule(dir, MIN_REFRESH_GAP_MS);
+          }
+        });
+      }, delayMs);
+    }
+    /** Ask the gateway again; true when it produced a newer link for this directory. */
+    refresh(dir) {
+      if (dir.inflight) return dir.inflight;
+      if (Date.now() - dir.lastRefreshAt < MIN_REFRESH_GAP_MS) return Promise.resolve(false);
+      dir.lastRefreshAt = Date.now();
+      const attempt = this.fetchLink(dir).finally(() => {
+        dir.inflight = null;
+      });
+      dir.inflight = attempt;
+      return attempt;
+    }
+    async fetchLink(dir) {
+      const key2 = keyOf(dir.link);
+      try {
+        const res = await lookUp(this.restamp(dir.source), this.abort.signal);
+        const link = res.ok ? parseSignedLink(res.url) : null;
+        return !!link && keyOf(link) === key2 && this.adopt(dir, link);
+      } catch (e) {
+        return false;
+      }
+    }
+  };
+
   // src/internal/scale-view-transport.ts
   function retryWarmupNotFound(cfg, retryCount, res, retry) {
     var _a;
     return retry || retryCount < ((_a = cfg == null ? void 0 : cfg.maxNumRetry) != null ? _a : 0) && (res == null ? void 0 : res.code) === 404;
   }
+  var NATIVE_LOOK_RETRY_MS = 15e3;
   var TOKEN_PARAM = /([?&]token=)[^&#]*/;
   function withCurrentToken(url, token) {
     return url.replace(TOKEN_PARAM, (_match, prefix) => prefix + encodeURIComponent(token));
   }
-  function tokenRestampingLoader(Hls2, currentToken) {
-    const Base = Hls2.DefaultConfig.loader;
+  function tokenRestampingLoader(Base, currentToken, links) {
     return class TokenRestampingLoader extends Base {
+      constructor() {
+        super(...arguments);
+        /** hls.js aborted or destroyed this load: a retry waiting on a refresh must not run. */
+        this.cancelled = false;
+      }
       load(context, config2, callbacks) {
-        context.url = withCurrentToken(context.url, currentToken());
-        super.load(context, config2, callbacks);
+        context.url = links.rewrite(withCurrentToken(context.url, currentToken()));
+        let retried = false;
+        super.load(context, config2, __spreadProps(__spreadValues({}, callbacks), {
+          onSuccess: (response, stats, ctx, details) => {
+            links.seen(ctx.url, response.url);
+            callbacks.onSuccess(response, stats, ctx, details);
+          },
+          onError: (error, ctx, details, stats) => {
+            const retry = this.loadInternal;
+            if (retried || error.code !== 403 || !retry || !links.owns(ctx.url)) {
+              callbacks.onError(error, ctx, details, stats);
+              return;
+            }
+            retried = true;
+            void links.renew(ctx.url).then((url) => {
+              if (this.cancelled) return;
+              if (url === null) {
+                callbacks.onError(error, ctx, details, stats);
+                return;
+              }
+              ctx.url = url;
+              retry.call(this);
+            });
+          }
+        }));
+      }
+      abort() {
+        this.cancelled = true;
+        super.abort();
+      }
+      destroy() {
+        this.cancelled = true;
+        super.destroy();
       }
     };
   }
@@ -43109,6 +43312,10 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       this.requestedAt = 0;
       /** True once the server answered anything: an HTTP status or the playlist. */
       this.answered = false;
+      /** This attempt's path-signed CDN links (hls.js only); see SignedLinks. */
+      this.links = null;
+      /** Native only: the pending re-open ahead of a signed link's expiry; see keepNativeLinkFresh(). */
+      this.nativeReopen = null;
       /** True when playback only started because the element had to be muted. */
       this.mutedByPolicy = false;
     }
@@ -43164,6 +43371,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       this.bufferingCb = cb;
     }
     async start(streamId, video) {
+      var _a, _b;
       this.video = video;
       this.url = this.deliveryPath ? this.signaling.deliveryUrl(this.deliveryPath) : this.signaling.scalePlaylistUrl(streamId);
       this.level = -1;
@@ -43173,12 +43381,12 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       this.listeners = new AbortController();
       const { signal } = this.listeners;
       video.addEventListener("ended", () => {
-        var _a;
-        return (_a = this.endedCb) == null ? void 0 : _a.call(this);
+        var _a2;
+        return (_a2 = this.endedCb) == null ? void 0 : _a2.call(this);
       }, { signal });
       video.addEventListener("waiting", () => {
-        var _a;
-        return (_a = this.bufferingCb) == null ? void 0 : _a.call(this);
+        var _a2;
+        return (_a2 = this.bufferingCb) == null ? void 0 : _a2.call(this);
       }, { signal });
       let Hls2 = null;
       try {
@@ -43204,11 +43412,15 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
         }
         video.src = this.nativeUrl();
         this.mutedByPolicy = (await playWithAutoplayFallback(video)).mutedByPolicy;
+        if (this.deliveryPath) void this.keepNativeLinkFresh(video, signal);
         return;
       }
+      (_a = this.links) == null ? void 0 : _a.stop();
+      const links = new SignedLinks(originOf((_b = this.url) != null ? _b : ""), (url2) => withCurrentToken(url2, this.signaling.accessToken()));
+      this.links = links;
       const hls = new Hls2(__spreadProps(__spreadValues({
         maxLiveSyncPlaybackRate: 1.1,
-        loader: tokenRestampingLoader(Hls2, () => this.signaling.accessToken())
+        loader: tokenRestampingLoader(Hls2.DefaultConfig.loader, () => this.signaling.accessToken(), links)
       }, this.targetS === void 0 ? {} : { liveSyncDuration: this.targetS }), {
         manifestLoadPolicy: {
           default: {
@@ -43229,8 +43441,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
         this.answered = true;
       });
       hls.on(Hls2.Events.ERROR, (_evt, data) => {
-        var _a, _b, _c, _d, _e, _f;
-        if (((_b = (_a = data.response) == null ? void 0 : _a.code) != null ? _b : 0) >= 100) this.answered = true;
+        var _a2, _b2, _c, _d, _e, _f;
+        if (((_b2 = (_a2 = data.response) == null ? void 0 : _a2.code) != null ? _b2 : 0) >= 100) this.answered = true;
         if (this.level !== -1 && data.details === Hls2.ErrorDetails.LEVEL_LOAD_ERROR && isMissingRung((_c = data.response) == null ? void 0 : _c.code) && !((_e = hls.levels[(_d = data.level) != null ? _d : -1]) == null ? void 0 : _e.details)) {
           this.prefs.selected = "auto";
           void this.applyQuality();
@@ -43240,12 +43452,12 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       });
       if (this.renditions.length > 0) {
         hls.on(Hls2.Events.MANIFEST_PARSED, () => {
-          var _a;
+          var _a2;
           this.applyCap();
           this.level = this.pinnedLevel();
           hls.loadLevel = this.level;
           this.announce();
-          (_a = this.qualitiesCb) == null ? void 0 : _a.call(this);
+          (_a2 = this.qualitiesCb) == null ? void 0 : _a2.call(this);
         });
         hls.on(Hls2.Events.LEVEL_SWITCHED, () => this.announce());
       }
@@ -43309,12 +43521,16 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       const rung = this.nativeRung();
       return rung ? this.signaling.deliveryUrl(rung.path) : this.masterUrl();
     }
+    /** nativeUrl() with the play token the session holds now (the address was built at start()). */
+    currentNativeUrl() {
+      return withCurrentToken(this.nativeUrl(), this.signaling.accessToken());
+    }
     /** Native only: point the element at the playlist the selection now calls for. */
     async reopenNative() {
       const video = this.video;
       if (!video || !this.url || this.renditions.length === 0) return;
-      const next = this.nativeUrl();
-      if (video.src !== next) {
+      const next = this.currentNativeUrl();
+      if (withCurrentToken(video.src, "") !== withCurrentToken(next, "")) {
         video.src = next;
         try {
           this.mutedByPolicy = (await playWithAutoplayFallback(video)).mutedByPolicy;
@@ -43323,15 +43539,68 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
       }
       this.announce();
     }
+    /**
+     * Native only. The element cannot have its requests rewritten, and WebKit
+     * keeps re-requesting the link a redirect ended on: past a path-signed link's
+     * `expires` the playlist answers 403 and the picture freezes, with no error
+     * event, until the stall watchdog reconnects. So one look at where the
+     * gateway sends this address (one extra request per open; two more only if
+     * it fails). A path-signed link gets the element pointed at the gateway
+     * again, with the current play token, shortly before each link expires: a
+     * short rebuffer back at the live edge instead of a freeze. Anything else
+     * gets nothing more.
+     */
+    async keepNativeLinkFresh(video, signal, attempt = 0) {
+      let link;
+      try {
+        const res = await lookUp(this.currentNativeUrl(), signal);
+        if (!res.ok) throw new Error(`status ${res.status}`);
+        link = parseSignedLink(res.url);
+      } catch (e) {
+        if (attempt < 2) this.armNative(signal, NATIVE_LOOK_RETRY_MS, () => this.keepNativeLinkFresh(video, signal, attempt + 1));
+        return;
+      }
+      if (!link) return;
+      const lifeMs = link.expiresMs - Date.now();
+      if (lifeMs <= 0) return;
+      const reopen = () => {
+        if (!video.paused) {
+          video.src = this.currentNativeUrl();
+          playWithAutoplayFallback(video).then(
+            (outcome) => {
+              this.mutedByPolicy = outcome.mutedByPolicy;
+            },
+            // Left to the player's stall watchdog, as on every other route.
+            () => {
+            }
+          );
+        }
+        this.armNative(signal, refreshDelayMs(Date.now() + lifeMs, Date.now(), Math.random()), reopen);
+      };
+      this.armNative(signal, refreshDelayMs(link.expiresMs, Date.now(), Math.random()), reopen);
+    }
+    /** Native only: run `fn` after `delayMs` unless stopped; one pending at a time. */
+    armNative(signal, delayMs, fn) {
+      if (signal.aborted) return;
+      if (this.nativeReopen) clearTimeout(this.nativeReopen);
+      this.nativeReopen = setTimeout(() => {
+        this.nativeReopen = null;
+        if (!signal.aborted) fn();
+      }, delayMs);
+    }
     /** Native playback reports nothing before the picture; it never counts as unanswered. */
     unansweredMs() {
       return this.answered || !this.requestedAt ? 0 : Date.now() - this.requestedAt;
     }
     async stop() {
-      var _a, _b;
+      var _a, _b, _c;
       (_a = this.listeners) == null ? void 0 : _a.abort();
       this.listeners = null;
-      (_b = this.hls) == null ? void 0 : _b.destroy();
+      (_b = this.links) == null ? void 0 : _b.stop();
+      this.links = null;
+      if (this.nativeReopen) clearTimeout(this.nativeReopen);
+      this.nativeReopen = null;
+      (_c = this.hls) == null ? void 0 : _c.destroy();
       this.hls = null;
       this.url = null;
       this.loadedUrl = null;
@@ -43846,7 +44115,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
   }
 
   // src/internal/telemetry.ts
-  var SDK_VERSION = true ? `web/${"0.11.2"}` : "web/dev";
+  var SDK_VERSION = true ? `web/${"0.11.3"}` : "web/dev";
   var FLUSH_INTERVAL_MS = 15e3;
   var MAX_BATCH = 64;
   function describeDevice() {

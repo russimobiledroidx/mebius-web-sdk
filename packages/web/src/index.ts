@@ -12,6 +12,8 @@ export { MebiusCaptions } from "./captions.js";
 export { MebiusScreenViewer } from "./screen-viewer.js";
 export { MebiusScreenShare } from "./screen-share.js";
 export { MebiusError, mebiusError } from "./errors.js";
+export { createLinkRefresher } from "./link-refresher.js";
+export type { LinkRefresherOptions, MebiusLinkRefresher } from "./link-refresher.js";
 
 export type {
   ClientEventMap,

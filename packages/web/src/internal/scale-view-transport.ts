@@ -19,6 +19,7 @@ import {
   type ViewTransport,
 } from "./transport.js";
 import { playWithAutoplayFallback } from "./autoplay.js";
+import { SignedLinks, lookUp, originOf, parseSignedLink, refreshDelayMs } from "./signed-link.js";
 
 // Loaded on demand so it never weighs down low-latency-only apps.
 type HlsModule = typeof import("hls.js");
@@ -43,6 +44,9 @@ export function retryWarmupNotFound(
 ): boolean {
   return retry || (retryCount < (cfg?.maxNumRetry ?? 0) && res?.code === 404);
 }
+
+/** Native only: wait before looking again at where a failed lookup ends. */
+const NATIVE_LOOK_RETRY_MS = 15_000;
 
 /** Matches a `token=` query parameter and captures its `?`/`&` prefix. */
 const TOKEN_PARAM = /([?&]token=)[^&#]*/;
@@ -71,25 +75,75 @@ export function withCurrentToken(url: string, token: string): string {
  * carries the original token, and they all start failing the moment it expires.
  * Rewriting at load time is the only point where a long watch can pick up a new
  * credential without tearing the player down and re-buffering.
+ *
+ * The same holds for a CDN link signed in its path (see SignedLinks): every
+ * request is moved onto the newest link for its directory, and a 403 on one is
+ * refreshed and retried once, in place, before hls.js ever hears of it. URLs
+ * that are neither pass through exactly as before.
  */
-function tokenRestampingLoader(
-  Hls: HlsModule["default"],
+export function tokenRestampingLoader(
+  Base: LoaderCtor,
   currentToken: () => string,
+  links: SignedLinks,
 ): HlsConfigLoader {
-  const Base = Hls.DefaultConfig.loader as unknown as LoaderCtor;
   return class TokenRestampingLoader extends Base {
-    override load(context: { url: string }, config: unknown, callbacks: unknown): void {
-      context.url = withCurrentToken(context.url, currentToken());
-      super.load(context, config, callbacks);
+    /** hls.js aborted or destroyed this load: a retry waiting on a refresh must not run. */
+    private cancelled = false;
+
+    override load(context: LoaderContext, config: unknown, callbacks: LoaderCallbacks<LoaderContext>): void {
+      context.url = links.rewrite(withCurrentToken(context.url, currentToken()));
+      let retried = false;
+      super.load(context, config, {
+        ...callbacks,
+        onSuccess: (response, stats, ctx, details) => {
+          links.seen(ctx.url, response.url);
+          callbacks.onSuccess(response, stats, ctx, details);
+        },
+        onError: (error, ctx, details, stats) => {
+          const retry = this.loadInternal;
+          if (retried || error.code !== 403 || !retry || !links.owns(ctx.url)) {
+            callbacks.onError(error, ctx, details, stats);
+            return;
+          }
+          retried = true;
+          void links.renew(ctx.url).then((url) => {
+            if (this.cancelled) return;
+            if (url === null) {
+              callbacks.onError(error, ctx, details, stats);
+              return;
+            }
+            // hls.js's own retry path: same loader, same stats (so the wait for
+            // the refresh counts in this request's load time), the new URL.
+            ctx.url = url;
+            retry.call(this);
+          });
+        },
+      });
+    }
+
+    override abort(): void {
+      this.cancelled = true;
+      super.abort();
+    }
+
+    override destroy(): void {
+      this.cancelled = true;
+      super.destroy();
     }
   } as unknown as HlsConfigLoader;
 }
 
 /** Structural shape of the media library's loader, kept local to this file. */
-type LoaderCtor = new (config: unknown) => {
-  load(context: { url: string }, config: unknown, callbacks: unknown): void;
+export type LoaderCtor = new (config: unknown) => {
+  load(context: LoaderContext, config: unknown, callbacks: LoaderCallbacks<LoaderContext>): void;
+  abort(): void;
+  destroy(): void;
+  /** XhrLoader's own retry: re-sends `context.url` with the same stats. Absent on other loaders. */
+  loadInternal?(): void;
 };
 type HlsConfigLoader = import("hls.js").HlsConfig["loader"];
+type LoaderContext = import("hls.js").LoaderContext;
+type LoaderCallbacks<T extends LoaderContext> = import("hls.js").LoaderCallbacks<T>;
 
 export class HlsViewTransport implements ViewTransport {
   readonly kind = "hls" as const;
@@ -114,6 +168,10 @@ export class HlsViewTransport implements ViewTransport {
   private requestedAt = 0;
   /** True once the server answered anything: an HTTP status or the playlist. */
   private answered = false;
+  /** This attempt's path-signed CDN links (hls.js only); see SignedLinks. */
+  private links: SignedLinks | null = null;
+  /** Native only: the pending re-open ahead of a signed link's expiry; see keepNativeLinkFresh(). */
+  private nativeReopen: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * deliveryPath, when given, is a gateway-relative path from the gateway's own
@@ -241,7 +299,8 @@ export class HlsViewTransport implements ViewTransport {
       // Native playback takes the URL once and re-fetches the playlist itself,
       // with no hook to re-stamp it — so a token refresh cannot reach this path.
       // A session here lives as long as its token, which is why the gateway-side
-      // credential lifetime still matters for browsers that land on it.
+      // credential lifetime still matters for browsers that land on it. A short
+      // path-signed CDN link is handled by keepNativeLinkFresh() below.
       if (this.renditions.length > 0) {
         // A pinned rung the vendor never produced fails to load; drop the pin,
         // not the route, and go back to the master.
@@ -257,6 +316,7 @@ export class HlsViewTransport implements ViewTransport {
       }
       video.src = this.nativeUrl();
       this.mutedByPolicy = (await playWithAutoplayFallback(video)).mutedByPolicy;
+      if (this.deliveryPath) void this.keepNativeLinkFresh(video, signal);
       return;
     }
 
@@ -284,9 +344,12 @@ export class HlsViewTransport implements ViewTransport {
     // that warm-up window into a hard candidate failure. 5 retries with backoff
     // capped at 2s covers ~10s of warm-up and costs nothing once the edge is hot.
     // See retryWarmupNotFound for why the predicate is mandatory, not decoration.
+    this.links?.stop();
+    const links = new SignedLinks(originOf(this.url ?? ""), (url) => withCurrentToken(url, this.signaling.accessToken()));
+    this.links = links;
     const hls = new Hls({
       maxLiveSyncPlaybackRate: 1.1,
-      loader: tokenRestampingLoader(Hls, () => this.signaling.accessToken()),
+      loader: tokenRestampingLoader(Hls.DefaultConfig.loader as unknown as LoaderCtor, () => this.signaling.accessToken(), links),
       // Only when the app actually asked. Left alone, the library follows the
       // playlist's own HOLD-BACK, which the server measured from the segments it
       // is producing — a number guessed here would only override a real one.
@@ -412,12 +475,18 @@ export class HlsViewTransport implements ViewTransport {
     return rung ? this.signaling.deliveryUrl(rung.path) : this.masterUrl();
   }
 
+  /** nativeUrl() with the play token the session holds now (the address was built at start()). */
+  private currentNativeUrl(): string {
+    return withCurrentToken(this.nativeUrl(), this.signaling.accessToken());
+  }
+
   /** Native only: point the element at the playlist the selection now calls for. */
   private async reopenNative(): Promise<void> {
     const video = this.video;
     if (!video || !this.url || this.renditions.length === 0) return;
-    const next = this.nativeUrl();
-    if (video.src !== next) {
+    const next = this.currentNativeUrl();
+    // Compared without the token: a renewed play token alone is no reason to reload.
+    if (withCurrentToken(video.src, "") !== withCurrentToken(next, "")) {
       video.src = next;
       try {
         this.mutedByPolicy = (await playWithAutoplayFallback(video)).mutedByPolicy;
@@ -426,6 +495,63 @@ export class HlsViewTransport implements ViewTransport {
       }
     }
     this.announce();
+  }
+
+  /**
+   * Native only. The element cannot have its requests rewritten, and WebKit
+   * keeps re-requesting the link a redirect ended on: past a path-signed link's
+   * `expires` the playlist answers 403 and the picture freezes, with no error
+   * event, until the stall watchdog reconnects. So one look at where the
+   * gateway sends this address (one extra request per open; two more only if
+   * it fails). A path-signed link gets the element pointed at the gateway
+   * again, with the current play token, shortly before each link expires: a
+   * short rebuffer back at the live edge instead of a freeze. Anything else
+   * gets nothing more.
+   */
+  private async keepNativeLinkFresh(video: HTMLVideoElement, signal: AbortSignal, attempt = 0): Promise<void> {
+    let link: ReturnType<typeof parseSignedLink>;
+    try {
+      const res = await lookUp(this.currentNativeUrl(), signal);
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      link = parseSignedLink(res.url);
+    } catch {
+      // No answer, or a refusal: look again a little later, twice at most.
+      // Stopped: nothing. Playback itself is untouched either way.
+      if (attempt < 2) this.armNative(signal, NATIVE_LOOK_RETRY_MS, () => this.keepNativeLinkFresh(video, signal, attempt + 1));
+      return;
+    }
+    // The gateway minted the link just now, so this is its lifetime; every
+    // re-open gets a fresh one just as long. One that looks expired already
+    // (a client clock running ahead) cannot be timed: left to the watchdog.
+    if (!link) return;
+    const lifeMs = link.expiresMs - Date.now();
+    if (lifeMs <= 0) return;
+    const reopen = (): void => {
+      // A viewer who paused is left alone; resuming past expiry stalls, and
+      // the watchdog reconnects, as before.
+      if (!video.paused) {
+        video.src = this.currentNativeUrl();
+        playWithAutoplayFallback(video).then(
+          (outcome) => {
+            this.mutedByPolicy = outcome.mutedByPolicy;
+          },
+          // Left to the player's stall watchdog, as on every other route.
+          () => {},
+        );
+      }
+      this.armNative(signal, refreshDelayMs(Date.now() + lifeMs, Date.now(), Math.random()), reopen);
+    };
+    this.armNative(signal, refreshDelayMs(link.expiresMs, Date.now(), Math.random()), reopen);
+  }
+
+  /** Native only: run `fn` after `delayMs` unless stopped; one pending at a time. */
+  private armNative(signal: AbortSignal, delayMs: number, fn: () => void): void {
+    if (signal.aborted) return;
+    if (this.nativeReopen) clearTimeout(this.nativeReopen);
+    this.nativeReopen = setTimeout(() => {
+      this.nativeReopen = null;
+      if (!signal.aborted) fn();
+    }, delayMs);
   }
 
   /** Native playback reports nothing before the picture; it never counts as unanswered. */
@@ -439,6 +565,10 @@ export class HlsViewTransport implements ViewTransport {
   async stop(): Promise<void> {
     this.listeners?.abort();
     this.listeners = null;
+    this.links?.stop();
+    this.links = null;
+    if (this.nativeReopen) clearTimeout(this.nativeReopen);
+    this.nativeReopen = null;
     this.hls?.destroy();
     this.hls = null;
     this.url = null;
